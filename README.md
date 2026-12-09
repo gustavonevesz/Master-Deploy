@@ -29,3 +29,4 @@ A restauração pode precisar de acesso ao NuGet. Os fluxos desta versão usam a
 - [Modelo de ameaças](docs/security/threat-model.md)
 - [Backlog e critérios de aceitação](docs/backlog.md)
 - [Matriz de homologação](docs/testing/qualification.md)
+- [Laboratório de armazenamento em máquina virtual](lab/README.md)

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LTRData.DiscUtils.Fat" Version="1.0.92" />
+    <PackageReference Include="LTRData.DiscUtils.Iso9660" Version="1.0.92" />
+  </ItemGroup>
+</Project>

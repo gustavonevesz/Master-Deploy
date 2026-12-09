@@ -1,0 +1,69 @@
+using DiscUtils.Iso9660;
+
+namespace MasterDeploy.StorageLab;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        try
+        {
+            switch (args)
+            {
+                case ["run", var qemu, var windowsIso, var artifacts]:
+                    LabHost.RunAsync(qemu, windowsIso, artifacts).GetAwaiter().GetResult();
+                    return 0;
+                case ["guest"]:
+                    return LabGuest.Run();
+                default:
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run <qemu-system-x86_64.exe> <Windows 10.iso> <artifacts>");
+                    return 2;
+            }
+        }
+        catch (Exception error)
+        {
+            LabGuest.TryLogFailure(error.Message);
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
+
+    internal static void BuildSeedIso(string path)
+    {
+        const string unattended = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <unattend xmlns="urn:schemas-microsoft-com:unattend"
+                      xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+              <settings pass="windowsPE">
+                <component name="Microsoft-Windows-Setup" processorArchitecture="amd64"
+                           publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+                  <RunSynchronous>
+                    <RunSynchronousCommand wcm:action="add">
+                      <Order>1</Order>
+                      <Path>cmd.exe /c for %d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do @if exist %d:\MDLAB.TAG call %d:\STARTLAB.CMD %d:</Path>
+                    </RunSynchronousCommand>
+                  </RunSynchronous>
+                </component>
+              </settings>
+            </unattend>
+            """;
+        const string launcher = """
+            @echo off
+            set "LOG="
+            for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\TRACE.TAG set "LOG=%%d:\GUEST.LOG"
+            if not defined LOG exit /b 3
+            echo LAB:bootstrap> "%LOG%"
+            set "MDLAB_TRACE=%LOG%"
+            "%~1\MasterDeploy.StorageLab.exe" guest > "%LOG%.ERR" 2>&1
+            echo LAB:exit=%errorlevel%>> "%LOG%"
+            """;
+
+        var builder = new CDBuilder { UseJoliet = true, VolumeIdentifier = "MASTERDEPLOY_LAB" };
+        builder.AddFile("MDLAB.TAG", "Master Deploy QEMU laboratory"u8.ToArray());
+        builder.AddFile("AUTOUNATTEND.XML", System.Text.Encoding.UTF8.GetBytes(unattended));
+        builder.AddFile("STARTLAB.CMD", System.Text.Encoding.ASCII.GetBytes(launcher.ReplaceLineEndings("\r\n") + "\r\n"));
+        foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+            builder.AddFile(Path.GetFileName(file), file);
+        builder.Build(path);
+    }
+}

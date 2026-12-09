@@ -10,14 +10,20 @@ public static class StoragePreflight
 {
     public static TargetAssessment Recheck(DiskSnapshot selected, StorageObservation data)
     {
-        var matches = data.Disks.Where(disk => StoragePolicy.SameDisk(selected, disk)).ToArray();
-        if (matches.Length != 1 || matches[0].Number != selected.Number)
+        var disk = FindTarget(selected, data);
+        if (disk is null)
         {
             return new TargetAssessment(selected.Number, DiskSafety.Unidentified,
                 ["O disco não pôde ser reconhecido na nova leitura. Atualize o inventário e selecione o disco novamente."]);
         }
 
-        return Assess(matches[0], data);
+        return Assess(disk, data);
+    }
+
+    internal static DiskSnapshot? FindTarget(DiskSnapshot target, StorageObservation data)
+    {
+        var matches = data.Disks.Where(disk => StoragePolicy.SameDisk(target, disk)).ToArray();
+        return matches.Length == 1 && matches[0].Number == target.Number ? matches[0] : null;
     }
 
     public static TargetAssessment Assess(DiskSnapshot disk, StorageObservation data)

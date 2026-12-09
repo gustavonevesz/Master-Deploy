@@ -19,6 +19,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private readonly SimulationEngine engine;
     private readonly IOperationJournal journal;
     private readonly WindowsStorage windowsStorage;
+    private readonly StorageSession storageSession = new();
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? running;
     private StorageObservation? observation;
@@ -69,8 +70,6 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public string InventoryStatus { get; private set; } = "Aguardando consulta apenas de leitura.";
     public string Diagnostics { get; private set; } = "";
-    public TargetAssessment? LastPreflight { get; private set; }
-    public DateTimeOffset? PreflightAt { get; private set; }
     public string PreflightStatus { get; private set; } = "Selecione o SSD e clique em Pré-verificar disco.";
     public IReadOnlyList<DeviceRow> Devices { get; private set; } = [];
     public DeviceRow? SelectedDevice { get => field; set { field = value; Changed(nameof(SelectedDetails)); } }
@@ -92,6 +91,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public string SimulationStatus { get; private set; } = "Capture o inventário para iniciar.";
     public IReadOnlyList<HistoryRow> History { get; private set; } = [];
     public bool IsSimulating => running is not null;
+    internal bool IsRefreshing => refreshing;
     private bool Connected => inventory.Read().Disks.Any(disk => disk.Number == ExternalDisk.Number);
 
     public ICommand Refresh { get; }
@@ -114,6 +114,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             return;
 
         refreshing = true;
+        var startingRevision = storageSession.NotificationRevision;
         InventoryStatus = "Consultando o Windows em modo de leitura…";
         Changed(nameof(InventoryStatus));
         try
@@ -127,8 +128,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             SelectedDevice = Devices.FirstOrDefault(row => selected is not null && StoragePolicy.SameDisk(row.Disk, selected));
             Changed(nameof(SelectedDevice));
             observation = result;
+            storageSession.Observe(result, lastReadAt.Value);
             if (target is not null)
-                RecordPreflight(StoragePreflight.Recheck(target, result));
+                storageSession.Preflight(target, result, lastReadAt.Value, startingRevision);
+            ShowPreflight();
             var findings = HardwareDiagnostics.Analyze(result);
             Diagnostics = findings.Count == 0 ? "As fontes consultadas não sinalizaram ocorrências." : string.Join(
                 Environment.NewLine + Environment.NewLine, findings.Select(finding => string.Join(Environment.NewLine,
@@ -140,8 +143,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             observation = null;
             lastReadAt = DateTimeOffset.Now;
             lastReadFailure = (lastReadAt.Value, error.Message);
-            if (target is not null)
-                RecordPreflight(new TargetAssessment(target.Number, DiskSafety.Unidentified, [error.Message]));
+            storageSession.ObserveFailure(lastReadAt.Value, target, error.Message);
+            ShowPreflight();
             Devices = [];
             SelectedDevice = null;
             Diagnostics = "";
@@ -158,29 +161,52 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
     }
 
-    private void RecordPreflight(TargetAssessment assessment)
+    public void OnDiskNotification(bool arrival)
     {
-        LastPreflight = assessment;
-        PreflightAt = lastReadAt;
-        PreflightStatus = $"Disco {assessment.Number} · {Describe(assessment.Safety)}. {string.Join(" ", assessment.Reasons)}";
+        storageSession.ObserveNotification(DateTimeOffset.Now, arrival);
+        ShowPreflight();
+    }
+
+    public void OnDiskNotificationUnavailable() => storageSession.ObserveNotificationFailure(DateTimeOffset.Now);
+
+    private void ShowPreflight()
+    {
+        if (storageSession.LastPreflight is not { } record)
+            return;
+
+        var assessment = record.Assessment;
+        PreflightStatus = record.Validity switch
+        {
+            PreflightValidity.Stale => $"Disco {assessment.Number} · Pré-verificação desatualizada. {record.ValidityReason}",
+            PreflightValidity.Unconfirmed => $"Disco {assessment.Number} · Pré-verificação inconclusiva. {record.ValidityReason} {string.Join(" ", assessment.Reasons)}",
+            _ => $"Disco {assessment.Number} · {Describe(assessment.Safety)}. {string.Join(" ", assessment.Reasons)}"
+        };
         Changed(nameof(PreflightStatus));
     }
 
     private async Task ExportAsync()
     {
         if (lastReadAt is null) return;
+        var dialog = new SaveFileDialog { FileName = "master-deploy-diagnostico.json", Filter = "Relatório JSON|*.json" };
+        if (dialog.ShowDialog() != true) return;
         var result = observation;
         var report = new
         {
-            SchemaVersion = 1,
+            SchemaVersion = 2,
             ApplicationVersion = typeof(DashboardViewModel).Assembly.GetName().Version?.ToString(),
             ExportedAt = DateTimeOffset.Now,
             CapturedAt = lastReadAt,
             Mode = "Somente leitura",
             LastInventoryFailure = lastReadFailure is { } failure ? new { CapturedAt = failure.At, failure.Message } : null,
-            LastPreflight = LastPreflight is { } assessment
-                ? new { CapturedAt = PreflightAt, assessment.Number, Safety = Describe(assessment.Safety), assessment.Reasons }
+            LastPreflight = storageSession.LastPreflight is { } record
+                ? new
+                {
+                    record.CapturedAt, record.Assessment.Number, Safety = Describe(record.Assessment.Safety),
+                    record.Assessment.Reasons, Validity = record.Validity.ToString(),
+                    record.InvalidatedAt, record.ValidityReason
+                }
                 : null,
+            StorageChanges = storageSession.Changes,
             CriticalDisks = result?.CriticalDisks,
             Findings = result is null ? [] : HardwareDiagnostics.Analyze(result),
             Disks = result?.Disks.Select(disk => new
@@ -191,8 +217,6 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             }),
             PlugAndPlay = result?.PlugAndPlay
         };
-        var dialog = new SaveFileDialog { FileName = "master-deploy-diagnostico.json", Filter = "Relatório JSON|*.json" };
-        if (dialog.ShowDialog() != true) return;
         try
         {
             await File.WriteAllTextAsync(dialog.FileName, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), lifetime.Token);

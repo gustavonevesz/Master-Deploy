@@ -40,6 +40,72 @@ public sealed class StoragePreflightTests
         Assert.Equal(DiskSafety.Unidentified, StoragePreflight.Recheck(External, data).Safety);
     }
 
+    [Fact]
+    public void DetachedTargetStaysStaleAfterReconnectionUntilNewPreflight()
+    {
+        var session = new StorageSession();
+        var attached = Observation(new(4, [], []), Windows, External);
+        var detached = Observation(new(4, [], []), Windows);
+        var start = DateTimeOffset.UnixEpoch;
+        session.Observe(attached, start);
+        session.Preflight(External, attached, start, session.NotificationRevision);
+
+        var removed = start.AddSeconds(1);
+        session.Observe(detached, removed);
+        Assert.Equal(PreflightValidity.Stale, session.LastPreflight!.Validity);
+        Assert.Equal(removed, session.LastPreflight.InvalidatedAt);
+        session.Observe(attached, start.AddSeconds(2));
+        Assert.Equal(PreflightValidity.Stale, session.LastPreflight.Validity);
+        Assert.Equal(new[] { "AusenteNaLeitura", "DetectadoNaLeitura" }, session.Changes.Select(change => change.Event));
+
+        session.Preflight(External, attached, start.AddSeconds(3), session.NotificationRevision);
+        Assert.Equal(PreflightValidity.Current, session.LastPreflight!.Validity);
+        Assert.Null(session.LastPreflight.InvalidatedAt);
+    }
+
+    [Fact]
+    public void ReplacementWithSameNumberInvalidatesAndRecordsTwoChanges()
+    {
+        var session = new StorageSession();
+        var original = Observation(new(4, [], []), Windows, External);
+        var replacement = External with { Model = "Outro SSD", Serial = "serial3" };
+        session.Observe(original, DateTimeOffset.UnixEpoch);
+        session.Preflight(External, original, DateTimeOffset.UnixEpoch, 0);
+        session.Observe(Observation(new(4, [], []), Windows, replacement), DateTimeOffset.UnixEpoch.AddSeconds(1));
+
+        Assert.Equal(PreflightValidity.Stale, session.LastPreflight!.Validity);
+        Assert.Equal(new[] { External.Model, replacement.Model }, session.Changes.Select(change => change.Model));
+        Assert.All(session.Changes, change => Assert.Equal(External.Number, change.DiskNumber));
+    }
+
+    [Fact]
+    public void WindowsNotificationInvalidatesPreflightEvenBetweenIdenticalInventories()
+    {
+        var session = new StorageSession();
+        var inventory = Observation(new(4, [], []), Windows, External);
+        var start = DateTimeOffset.UnixEpoch;
+        session.Preflight(External, inventory, start, 0);
+        session.ObserveNotification(start.AddSeconds(1), arrival: false);
+        session.ObserveNotification(start.AddSeconds(2), arrival: true);
+        session.Observe(inventory, start.AddSeconds(3));
+        Assert.Equal(PreflightValidity.Stale, session.LastPreflight!.Validity);
+
+        session.Preflight(External, inventory, start.AddSeconds(3), startingRevision: 1);
+        Assert.Equal(PreflightValidity.Unconfirmed, session.LastPreflight!.Validity);
+        Assert.Equal(new[] { "InterfaceDeDiscoRemovida", "InterfaceDeDiscoChegou" }, session.Changes.Select(change => change.Event));
+    }
+
+    [Fact]
+    public void InventoryFailureMakesOldPreflightStale()
+    {
+        var session = new StorageSession();
+        var inventory = Observation(new(4, [], []), Windows, External);
+        session.Preflight(External, inventory, DateTimeOffset.UnixEpoch, 0);
+        session.ObserveFailure(DateTimeOffset.UnixEpoch.AddSeconds(1), null, "Timeout");
+        Assert.Equal(PreflightValidity.Stale, session.LastPreflight!.Validity);
+        Assert.Equal("FalhaDeLeitura", Assert.Single(session.Changes).Event);
+    }
+
     private static StorageObservation Observation(CriticalDiskObservation critical, params DiskSnapshot[] disks) =>
         new(disks, [], [], critical);
 }

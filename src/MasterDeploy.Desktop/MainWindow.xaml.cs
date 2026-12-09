@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace MasterDeploy.Desktop;
@@ -8,6 +9,9 @@ public partial class MainWindow : Window
 {
     private readonly DashboardViewModel viewModel;
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(12) };
+
+    private readonly DispatcherTimer notificationRefresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private DiskNotifications? diskNotifications;
 
     public MainWindow(DashboardViewModel viewModel)
     {
@@ -24,6 +28,14 @@ public partial class MainWindow : Window
             if (WorkspaceTabs.SelectedIndex == 0)
                 await viewModel.RefreshAsync();
         };
+        notificationRefresh.Tick += async (_, _) =>
+        {
+            if (viewModel.IsRefreshing)
+                return;
+
+            notificationRefresh.Stop();
+            await viewModel.RefreshAsync();
+        };
         Loaded += async (_, _) =>
         {
             refreshTimer.Start();
@@ -32,8 +44,29 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             refreshTimer.Stop();
+            notificationRefresh.Stop();
+            diskNotifications?.Dispose();
             viewModel.Stop();
         };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            diskNotifications = new DiskNotifications(source, OnDiskChange);
+            if (diskNotifications.IsRegistered)
+                return;
+        }
+        viewModel.OnDiskNotificationUnavailable();
+    }
+
+    private void OnDiskChange(bool arrival)
+    {
+        viewModel.OnDiskNotification(arrival);
+        notificationRefresh.Stop();
+        notificationRefresh.Start();
     }
 
     private void MinimizeWindow(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);

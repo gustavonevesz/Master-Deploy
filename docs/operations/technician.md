@@ -2,7 +2,7 @@
 
 ## Dispositivos e diagnóstico
 
-Abra **Dispositivos e diagnóstico**. A listagem é consultada ao iniciar e a cada 12 segundos enquanto a aba está selecionada. Para conferir uma mudança imediatamente, use **Atualizar inventário**. Selecione um disco e confira partições, estado e saúde. Exporte o relatório JSON após uma consulta bem-sucedida. O relatório omite caminho do dispositivo e número de série. Os dados ficam onde o técnico escolheu salvá-los.
+Abra **Dispositivos e diagnóstico**. A listagem é consultada ao iniciar e a cada 12 segundos enquanto a aba está selecionada. Para conferir uma mudança imediatamente, use **Atualizar inventário**. Selecione um disco e confira partições, estado e saúde. Use **Pré-verificar disco** para colher um novo inventário e comparar a identidade do disco selecionado. O diagnóstico protege discos em barramentos internos e usa as marcações do Windows de boot, sistema e as unidades indicadas para Windows ativo e paginação. Exporte o relatório JSON após uma consulta, inclusive quando houver falha. O relatório registra horários, resultado e motivos da última pré-verificação, evidências críticas e falhas de leitura. A pré-verificação é de leitura e prepara o diagnóstico para a próxima fase. Os dados ficam onde o técnico escolheu salvá-los.
 
 ## ISO
 

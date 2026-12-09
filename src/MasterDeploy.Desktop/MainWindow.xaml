@@ -95,8 +95,10 @@
             <TextBlock Text="{Binding InventoryStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,10" />
             <WrapPanel>
               <Button x:Name="RefreshInventoryButton" Content="Atualizar inventário" Command="{Binding Refresh}" />
+              <Button Content="Pré-verificar disco" Command="{Binding Preflight}" />
               <Button Content="Exportar diagnóstico" Command="{Binding ExportDiagnostics}" />
             </WrapPanel>
+            <TextBlock Text="{Binding PreflightStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
           </StackPanel>
           <DataGrid x:Name="InventoryGrid" Grid.Row="1" ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" AutomationProperties.Name="Discos detectados">
             <DataGrid.Columns>

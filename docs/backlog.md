@@ -4,8 +4,8 @@
 | --- | --- | --- |
 | 0 · Arquitetura | Repositório dedicado, contratos, modelo de ameaças, backlog e matriz | Revisão pela equipe responsável pela homologação |
 | 1 · Fundação | Solution, WPF, composição, SQLite versionado, xUnit e simulação distinta | Consolidar telemetria local, políticas de retenção, configurações e trilha de auditoria completa |
-| 2 · Identificação | Consulta periódica e manual. Identificação assistida, política e revalidação sintéticas | Eventos nativos, evidência física correlacionada com serviços e caminhos críticos, tratamento de corridas e sessão real |
-| 3 · Diagnóstico | USB/UAS, discos, partições, códigos PnP, fontes indisponíveis e relatório JSON | Histórico de conexão, eventos do Windows, SMART quando disponível e validação por modelo/controlador |
+| 2 · Identificação | Consulta periódica e manual. Identificação assistida e revalidação sintéticas. Pré-verificação física somente leitura com evidências de boot, sistema, Windows ativo e paginação | Eventos nativos, evidência física correlacionada com serviços e caminhos críticos, tratamento de corridas e sessão real |
+| 3 · Diagnóstico | USB/UAS, discos, partições, códigos PnP, fontes indisponíveis e relatório JSON com falhas de leitura e motivos de proteção | Histórico de conexão, eventos do Windows, SMART quando disponível e validação por modelo/controlador |
 | 4 · ISO | Biblioteca persistente, importação, inspeção de estrutura básica e comparação SHA-256 | Montagem com controle de propriedade e lista real de edições e índices |
 | 5 · Planejamento | Dois modos sintéticos, confirmação, histórico, falha, cancelamento e recuperação | Modelos validados de setor/firmware, máquina de estados do processo físico e vínculo comprovado com executor |
 | 6 · Instalação direta | Plano e sequência simulados | DISM, BCDBoot, Bootsect e WinRE com verificação de inicialização após instalação no equipamento de destino |

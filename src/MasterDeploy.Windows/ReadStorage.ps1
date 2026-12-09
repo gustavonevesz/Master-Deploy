@@ -7,6 +7,30 @@ $disks = @(Get-Disk)
 $partitions = @(Get-Partition -ErrorAction SilentlyContinue -ErrorVariable partitionErrors)
 $diskDrives = @(Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction SilentlyContinue -ErrorVariable diskDriveErrors)
 $pnp = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "Service='UASPStor' OR Service='USBSTOR' OR PNPClass='DiskDrive'" -ErrorAction SilentlyContinue -ErrorVariable pnpErrors)
+$pageFiles = @(Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction SilentlyContinue -ErrorVariable pagingErrors)
+
+function Find-DriveDisk([string] $path) {
+    if ($path -notmatch '^[A-Z]:\\') { return $null }
+    $letter = $path.Substring(0, 1)
+    $partitionsForLetter = @($partitions | Where-Object { [string]$_.DriveLetter -eq $letter })
+    if ($partitionsForLetter.Count -ne 1) { return $null }
+    $number = [int]$partitionsForLetter[0].DiskNumber
+    if (@($disks | Where-Object { $_.Number -eq $number }).Count -ne 1) { return $null }
+    return $number
+}
+
+$windowsDisk = Find-DriveDisk ([Environment]::SystemDirectory)
+$pagingDisks = @()
+$criticalIssues = @()
+if ($partitionErrors -or $null -eq $windowsDisk) {
+    $criticalIssues += 'Mapeamento da unidade de Windows incompleto.'
+}
+if ($pagingErrors) { $criticalIssues += 'Consulta de arquivos de paginação indisponível.' }
+foreach ($pageFile in $pageFiles) {
+    $pagingDisk = Find-DriveDisk $pageFile.Name
+    if ($null -eq $pagingDisk) { $criticalIssues += 'Mapeamento de arquivo de paginação incompleto.' }
+    else { $pagingDisks += $pagingDisk }
+}
 $record = [ordered]@{
     Disks = @(foreach ($disk in $disks) {
         $drive = @($diskDrives | Where-Object { $_.Index -eq $disk.Number })
@@ -47,6 +71,7 @@ $record = [ordered]@{
             ReportedByDiskDrive = [bool]($diskDrives | Where-Object { $_.PNPDeviceID -eq $device.PNPDeviceID })
         }
     })
+    CriticalDisks = [ordered]@{ WindowsDisk = $windowsDisk; PagingDisks = @($pagingDisks | Sort-Object -Unique); Issues = @($criticalIssues | Sort-Object -Unique) }
     Warnings = @(if ($partitionErrors) { 'Get-Partition: leitura parcial ou indisponível.' }
         if ($diskDriveErrors) { 'Win32_DiskDrive: fonte indisponível.' }
         if ($pnpErrors) { 'Win32_PnPEntity: fonte indisponível.' })

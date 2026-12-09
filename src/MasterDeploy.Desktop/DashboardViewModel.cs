@@ -25,7 +25,6 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private DeploymentPlan? plan;
     private bool planning;
     private bool refreshing;
-    private bool hashing;
 
     internal static DiskSnapshot InternalDisk { get; } = new(0, "Sistema virtual", 512 * GiB, "NVMe",
         "synthetic-system-id", "MD-SYSTEM", "synthetic/system", true, true, false, false, false, "Healthy", "Online", "GPT", []);
@@ -34,7 +33,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         "synthetic-target-id", "MD-USB-128", "synthetic/usb", false, false, false, false, false, "Healthy", "Online", "GPT",
         [new PartitionSnapshot(1, 1 << 20, 100 * GiB, "Dados", "T")]);
 
-    public DashboardViewModel(SimulatedInventory inventory, SimulationEngine engine, IOperationJournal journal, WindowsStorage windowsStorage)
+    public DashboardViewModel(SimulatedInventory inventory, SimulationEngine engine, IOperationJournal journal, WindowsStorage windowsStorage, IsoLibrary isoLibrary)
     {
         this.inventory = inventory;
         this.engine = engine;
@@ -42,8 +41,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         this.windowsStorage = windowsStorage;
         Refresh = new ActionCommand(RefreshAsync, () => !refreshing);
         ExportDiagnostics = new ActionCommand(ExportAsync, () => observation is not null);
-        SelectIso = new ActionCommand(ChooseIso, () => !hashing);
-        VerifyIso = new ActionCommand(VerifyAsync, () => !hashing && IsoPath.Length > 0);
+        IsoImages = new IsoLibraryViewModel(isoLibrary, lifetime.Token);
         Connect = new ActionCommand(() => ChangeConnection(true), () => !Connected);
         Disconnect = new ActionCommand(() => ChangeConnection(false), () => Connected);
         Capture = new ActionCommand(CaptureInventory, () => !Connected && !IsSimulating && !planning);
@@ -74,9 +72,6 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         ? $"Disco {disk.Number}  ·  Fabricante: {disk.Manufacturer ?? "indisponível"}  ·  Série: {disk.Serial ?? "indisponível"}  ·  " +
           $"Estado: {disk.Status ?? "indisponível"}  ·  Saúde: {disk.Health ?? "indisponível"}  ·  Escrita bloqueada: {YesNo(disk.IsReadOnly)}"
         : "Selecione um disco para ver detalhes e partições.";
-    public string IsoPath { get; private set; } = "";
-    public string ExpectedHash { get => field; set { field = value; IsoResult = ""; Changed(nameof(IsoResult)); } } = "";
-    public string IsoResult { get; private set; } = "";
     public string SimDevices => Connected ? "Disco 0 protegido · Disco 3 SSD USB conectado" : "Disco 0 protegido · SSD USB desconectado";
     public string PlanDetails { get; private set; } = "";
     public string Confirmation { get => field; set { field = value; CommandManager.InvalidateRequerySuggested(); } } = "";
@@ -87,8 +82,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     public ICommand Refresh { get; }
     public ICommand ExportDiagnostics { get; }
-    public ICommand SelectIso { get; }
-    public ICommand VerifyIso { get; }
+    public IsoLibraryViewModel IsoImages { get; }
     public ICommand Connect { get; }
     public ICommand Disconnect { get; }
     public ICommand Capture { get; }
@@ -160,44 +154,6 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
         catch (Exception error) { InventoryStatus = error.Message; }
         Changed(nameof(InventoryStatus));
-    }
-
-    private void ChooseIso()
-    {
-        var dialog = new OpenFileDialog { Filter = "Imagens ISO|*.iso", CheckFileExists = true };
-        if (dialog.ShowDialog() != true) return;
-        IsoPath = dialog.FileName;
-        IsoResult = "";
-        Changed(nameof(IsoPath));
-        Changed(nameof(IsoResult));
-    }
-
-    private async Task VerifyAsync()
-    {
-        hashing = true;
-        var expected = ExpectedHash;
-        IsoResult = "Calculando SHA-256…";
-        Changed(nameof(IsoResult));
-        try
-        {
-            var result = await IsoHash.ReadAsync(IsoPath, expected, lifetime.Token);
-            if (ExpectedHash == expected)
-            {
-                var comparison = result.MatchesReference switch
-                {
-                    true => "Hash coincide com a referência informada.",
-                    false => "Hash diverge da referência informada.",
-                    null => "Referência SHA-256 ausente."
-                };
-                IsoResult = $"{result.Bytes:N0} bytes\n{result.Sha256}\n{comparison}";
-            }
-        }
-        catch (Exception error) { IsoResult = error.Message; }
-        finally
-        {
-            hashing = false;
-            Changed(nameof(IsoResult));
-        }
     }
 
     private void ChangeConnection(bool connect)

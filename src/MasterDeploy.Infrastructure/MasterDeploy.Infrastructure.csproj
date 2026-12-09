@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../MasterDeploy.Application/MasterDeploy.Application.csproj" />
+    <PackageReference Include="LTRData.DiscUtils.Udf" Version="1.0.92" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
   </ItemGroup>
 </Project>

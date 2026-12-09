@@ -27,7 +27,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             refreshTimer.Start();
-            await viewModel.RefreshAsync();
+            await Task.WhenAll(viewModel.RefreshAsync(), viewModel.IsoImages.LoadAsync());
         };
         Closed += (_, _) =>
         {

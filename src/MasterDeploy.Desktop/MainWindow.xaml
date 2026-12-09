@@ -127,19 +127,40 @@
         </Grid>
       </TabItem>
 
-      <TabItem Header="Verificar ISO">
-        <StackPanel MaxWidth="750" HorizontalAlignment="Left">
-          <TextBlock Text="Verificação SHA-256" FontSize="22" FontWeight="SemiBold" />
-          <TextBlock Text="Selecione uma ISO local. Use uma referência de uma fonte confiável para comparar o hash."
-                     TextWrapping="Wrap" Margin="0,4,0,14" />
-          <Button Content="Selecionar arquivo…" Command="{Binding SelectIso}" HorizontalAlignment="Left" />
-          <TextBlock Text="{Binding IsoPath}" TextWrapping="Wrap" Margin="0,4,0,10" />
-          <Label Content="SHA-256 de referência (opcional)" Target="{Binding ElementName=HashInput}" Padding="0,4" />
-          <TextBox x:Name="HashInput" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}" Padding="8" Margin="0,0,0,10" />
-          <Button Content="Calcular e comparar" Command="{Binding VerifyIso}" HorizontalAlignment="Left" />
-          <TextBox Text="{Binding IsoResult, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
-                   AutomationProperties.Name="Resultado da verificação" />
-        </StackPanel>
+      <TabItem Header="Biblioteca ISO">
+        <Grid DataContext="{Binding IsoImages}">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <StackPanel Margin="0,0,0,8">
+            <TextBlock Text="Biblioteca de imagens do Windows" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="As imagens cadastradas continuam no local original." Margin="0,4,0,10" />
+            <Button Content="Importar ISO…" Command="{Binding Import}" HorizontalAlignment="Left" />
+          </StackPanel>
+          <DataGrid Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                    SelectionMode="Single" IsEnabled="{Binding CanSelect}" AutomationProperties.Name="Imagens ISO cadastradas" MinHeight="96">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Imagem" Binding="{Binding Name}" Width="*" />
+              <DataGridTextColumn Header="Tamanho" Binding="{Binding Size}" Width="115" />
+              <DataGridTextColumn Header="Última verificação" Binding="{Binding Status}" Width="210" />
+            </DataGrid.Columns>
+          </DataGrid>
+          <StackPanel Grid.Row="2" Margin="0,12,0,0">
+            <TextBlock Text="{Binding SelectedPath}" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <Label Content="SHA-256 de referência (opcional)" Target="{Binding ElementName=HashInput}" Padding="0,4" />
+            <TextBox x:Name="HashInput" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}" Padding="8" Margin="0,0,0,8"
+                     IsReadOnly="{Binding IsBusy}" MaxLength="128" />
+            <WrapPanel>
+              <Button Content="Verificar imagem" Command="{Binding Verify}" />
+              <Button Content="Cancelar verificação" Command="{Binding Cancel}" />
+            </WrapPanel>
+            <TextBlock Text="{Binding Status}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,6" />
+            <TextBox Text="{Binding Result, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
+                     MaxHeight="110" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Resultado da verificação ISO" />
+          </StackPanel>
+        </Grid>
       </TabItem>
 
       <TabItem Header="Preparar em simulação">

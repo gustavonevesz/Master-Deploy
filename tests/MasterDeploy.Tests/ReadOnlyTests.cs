@@ -56,7 +56,8 @@ public sealed class ReadOnlyTests
             {
                 var inventory = new SimulatedInventory([]);
                 var journal = new LocalJournal(Path.Combine(directory.FullName, "history.sqlite"));
-                var viewModel = new DashboardViewModel(inventory, new SimulationEngine(inventory, journal), journal, new WindowsStorage());
+                var viewModel = new DashboardViewModel(inventory, new SimulationEngine(inventory, journal), journal, new WindowsStorage(),
+                    new IsoLibrary(Path.Combine(directory.FullName, "iso-library.sqlite")));
                 var window = new MainWindow(viewModel);
                 var background = Assert.IsType<SolidColorBrush>(window.Background);
                 Assert.True(background.Color.R < 80 && background.Color.G < 80 && background.Color.B < 80);
@@ -67,6 +68,7 @@ public sealed class ReadOnlyTests
                 Assert.Same(window.FindResource("DefaultButtonStyle"), refreshButton.Style.BasedOn);
                 var tabs = Assert.IsType<TabControl>(window.FindName("WorkspaceTabs"));
                 Assert.Equal(4, tabs.Items.Count);
+                Assert.Equal("Biblioteca ISO", Assert.IsType<TabItem>(tabs.Items[1]).Header);
                 Assert.Equal("Preparar em simulação", Assert.IsType<TabItem>(tabs.Items[2]).Header);
                 Assert.False(viewModel.Run.CanExecute(null));
                 window.Close();

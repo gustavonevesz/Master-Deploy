@@ -6,7 +6,9 @@ Abra **Dispositivos e diagnóstico**. A listagem é consultada ao iniciar e a ca
 
 ## ISO
 
-Em **Verificar ISO**, selecione o arquivo e informe um SHA-256 de uma fonte em que você confia, se disponível. Verifique o resultado da comparação. A tela mede os bytes do arquivo. A leitura de estrutura, versões e edições será integrada à inspeção de imagem.
+Em **Biblioteca ISO**, o Master Deploy cadastra automaticamente `Windows 10.iso` e `Windows 11.iso` quando encontra esses arquivos em Documentos. Use **Importar ISO…** para cadastrar outra imagem local. A biblioteca guarda o caminho e os resultados da última inspeção em `%LOCALAPPDATA%\MasterDeploy\iso-library.sqlite`. Os arquivos originais continuam em seus locais.
+
+Selecione uma linha e use **Verificar imagem** para ler a estrutura básica de instalação e calcular o SHA-256. Informe uma referência oficial para comparar o resultado. O relatório mostra o sistema de arquivos reconhecido e os cabeçalhos de instalação encontrados. A inspeção de edições e a validação de inicialização são etapas futuras.
 
 ## Simulação
 

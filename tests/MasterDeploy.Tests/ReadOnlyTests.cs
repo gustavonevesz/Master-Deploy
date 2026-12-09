@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Windows.Controls;
+using System.Windows.Media;
 using MasterDeploy.Application;
 using MasterDeploy.Desktop;
 using MasterDeploy.Infrastructure;
@@ -45,7 +46,7 @@ public sealed class ReadOnlyTests
     }
 
     [Fact]
-    public void WindowLoadsTabsAndDisablesConfirmationWithoutPlan()
+    public void WindowLoadsDarkThemeAndDisablesConfirmationWithoutPlan()
     {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>
@@ -57,6 +58,13 @@ public sealed class ReadOnlyTests
                 var journal = new LocalJournal(Path.Combine(directory.FullName, "history.sqlite"));
                 var viewModel = new DashboardViewModel(inventory, new SimulationEngine(inventory, journal), journal, new WindowsStorage());
                 var window = new MainWindow(viewModel);
+                var background = Assert.IsType<SolidColorBrush>(window.Background);
+                Assert.True(background.Color.R < 80 && background.Color.G < 80 && background.Color.B < 80);
+                Assert.IsType<DrawingImage>(window.FindResource("MasterDeployMark"));
+                var inventoryGrid = Assert.IsType<DataGrid>(window.FindName("InventoryGrid"));
+                Assert.Same(window.FindResource("DefaultDataGridStyle"), inventoryGrid.Style.BasedOn);
+                var refreshButton = Assert.IsType<Button>(window.FindName("RefreshInventoryButton"));
+                Assert.Same(window.FindResource("DefaultButtonStyle"), refreshButton.Style.BasedOn);
                 var tabs = Assert.IsType<TabControl>(window.FindName("WorkspaceTabs"));
                 Assert.Equal(4, tabs.Items.Count);
                 Assert.Equal("Preparar em simulação", Assert.IsType<TabItem>(tabs.Items[2]).Header);

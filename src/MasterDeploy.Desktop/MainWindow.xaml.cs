@@ -12,6 +12,11 @@ public partial class MainWindow : Window
     public MainWindow(DashboardViewModel viewModel)
     {
         InitializeComponent();
+        var workArea = SystemParameters.WorkArea;
+        Width = Math.Clamp(workArea.Width - 24, MinWidth, Width);
+        Height = Math.Clamp(workArea.Height - 24, MinHeight, Height);
+        Left = workArea.Left + Math.Max(0, (workArea.Width - Width) / 2);
+        Top = workArea.Top + Math.Max(0, (workArea.Height - Height) / 2);
         this.viewModel = viewModel;
         DataContext = viewModel;
         refreshTimer.Tick += async (_, _) =>
@@ -30,6 +35,18 @@ public partial class MainWindow : Window
             viewModel.Stop();
         };
     }
+
+    private void MinimizeWindow(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+
+    private void ToggleWindowMaximized(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+            SystemCommands.RestoreWindow(this);
+        else
+            SystemCommands.MaximizeWindow(this);
+    }
+
+    private void CloseWindow(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
 
     protected override void OnClosing(CancelEventArgs e)
     {

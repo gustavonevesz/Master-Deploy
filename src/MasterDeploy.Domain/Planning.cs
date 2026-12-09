@@ -41,6 +41,9 @@ public sealed class DeploymentPlan
     public ReadOnlyCollection<OperationStep> Steps { get; }
     public bool SplitWim { get; }
     public string Confirmation { get; }
+
+    public bool MatchesConfirmation(string? input) =>
+        string.Equals(input?.Trim(), Confirmation, StringComparison.OrdinalIgnoreCase);
 }
 
 public static class PartitionPlanner

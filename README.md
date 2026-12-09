@@ -1,6 +1,6 @@
 # Master Deploy
 
-Aplicação desktop local para a equipe de TI da Master Health. A versão 0.1.3 usa o tema escuro Fluent do WPF e reúne inventário e diagnóstico de armazenamento em modo de leitura, verificação SHA-256 e preparação de dispositivos em simulação.
+Aplicação desktop local para a equipe de TI da Master Health. A versão 0.1.4 usa o tema escuro Fluent do WPF e reúne inventário e diagnóstico de armazenamento em modo de leitura, verificação SHA-256 e preparação de dispositivos em simulação.
 
 | Recurso | Estado |
 | --- | --- |

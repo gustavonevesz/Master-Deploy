@@ -156,7 +156,9 @@ public sealed class SimulationEngine(SimulatedInventory inventory, IOperationJou
 
         try
         {
-            if (!ReferenceEquals(issuedPlan, plan) || !string.Equals(confirmation, plan.Confirmation, StringComparison.Ordinal))
+            if (!ReferenceEquals(issuedPlan, plan))
+                throw new InvalidOperationException("O código expirou. Clique em Gerar plano para obter um novo.");
+            if (!plan.MatchesConfirmation(confirmation))
                 throw new InvalidOperationException("A confirmação precisa corresponder ao plano atual.");
             issuedPlan = null;
 

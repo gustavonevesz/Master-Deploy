@@ -188,9 +188,14 @@
             <TextBox Text="{Binding PlanDetails, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
                      AutomationProperties.Name="Detalhes do plano" Margin="0,0,0,10" />
             <TextBlock Text="3. Confirmar e acompanhar" FontWeight="SemiBold" Margin="0,0,0,6" />
-            <Label Content="Digite o código informado no plano" Target="{Binding ElementName=ConfirmationInput}" Padding="0,4" />
+            <Label Content="Código do plano atual" Target="{Binding ElementName=PlanCodeField}" Padding="0,4" />
+            <TextBox x:Name="PlanCodeField" Text="{Binding PlanCode, Mode=OneWay}" IsReadOnly="True"
+                     HorizontalAlignment="Left" Width="270" Padding="8" Margin="0,0,0,8" />
+            <Label Content="Cole ou digite o código" Target="{Binding ElementName=ConfirmationInput}" Padding="0,4" />
             <TextBox x:Name="ConfirmationInput" Text="{Binding Confirmation, UpdateSourceTrigger=PropertyChanged}"
                      HorizontalAlignment="Left" Width="270" Padding="8" Margin="0,0,0,8" />
+            <TextBlock Text="{Binding ConfirmationHint}" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8" />
             <WrapPanel>
               <CheckBox Content="Injetar falha ao formatar" IsChecked="{Binding FailFormatting}" Margin="0,7,12,0" />
               <Button Content="Executar simulação" Command="{Binding Run}" />

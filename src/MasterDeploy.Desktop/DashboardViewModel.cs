@@ -46,7 +46,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         Disconnect = new ActionCommand(() => ChangeConnection(false), () => Connected);
         Capture = new ActionCommand(CaptureInventory, () => !Connected && !IsSimulating && !planning);
         GeneratePlan = new ActionCommand(PlanAsync, () => Connected && !IsSimulating && !planning);
-        Run = new ActionCommand(RunAsync, () => plan is not null && Confirmation.Length > 0 && !IsSimulating);
+        Run = new ActionCommand(RunAsync, () => plan?.MatchesConfirmation(Confirmation) == true && !IsSimulating);
         Cancel = new ActionCommand(() => running?.Cancel(), () => IsSimulating);
         ReloadHistory();
     }
@@ -74,7 +74,15 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         : "Selecione um disco para ver detalhes e partições.";
     public string SimDevices => Connected ? "Disco 0 protegido · Disco 3 SSD USB conectado" : "Disco 0 protegido · SSD USB desconectado";
     public string PlanDetails { get; private set; } = "";
-    public string Confirmation { get => field; set { field = value; CommandManager.InvalidateRequerySuggested(); } } = "";
+    public string Confirmation { get => field; set { field = value; Changed(nameof(ConfirmationHint)); } } = "";
+    public string PlanCode => plan?.Confirmation ?? "";
+    public string ConfirmationHint => plan is null
+        ? "Clique em Gerar plano para obter o código desta execução."
+        : plan.MatchesConfirmation(Confirmation)
+            ? "Código aceito. Você já pode executar a simulação."
+            : string.IsNullOrWhiteSpace(Confirmation)
+                ? "Copie o código do plano atual e cole no campo de confirmação."
+                : "O código digitado difere do código exibido acima.";
     public string SimulationStatus { get; private set; } = "Capture o inventário para iniciar.";
     public IReadOnlyList<HistoryRow> History { get; private set; } = [];
     public bool IsSimulating => running is not null;
@@ -191,8 +199,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 $"Partições existentes: {string.Join(", ", disk.Partitions.Select(part => $"{part.Number} ({part.Type})"))}\n" +
                 string.Join("\n", plan.Partitions.Select(part => $"{part.Role} · {part.FileSystem} · {part.Size / (double)GiB:N2} GiB")) +
                 (plan.SplitWim ? "\nO plano prevê a divisão do install.wim." : "") +
-                $"\nO equivalente real deste plano apagaria todas as partições do destino. Código: {plan.Confirmation}";
+                $"\nO equivalente real deste plano apagaria todas as partições do destino.";
             Changed(nameof(PlanDetails));
+            Changed(nameof(PlanCode));
+            Changed(nameof(ConfirmationHint));
             SetSimulationStatus("Confirme o plano para iniciar a simulação.");
         }
         catch (Exception error) { SetSimulationStatus(error.Message); }
@@ -219,13 +229,13 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             var confirmation = Confirmation;
             var failAt = FailFormatting ? OperationStep.Formatting : (OperationStep?)null;
             var result = await Task.Run(() => engine.RunAsync(current, confirmation, failAt, callback, cancellation.Token));
-            InvalidatePlan();
-            SetSimulationStatus($"{new HistoryRow(result).State}. {result.Detail}");
+            SetSimulationStatus($"{new HistoryRow(result).State}. {result.Detail} Para repetir, clique em Gerar plano e use o novo código.");
         }
         catch (Exception error) { SetSimulationStatus(error.Message); }
         finally
         {
             running = null;
+            InvalidatePlan();
             try { ReloadHistory(); }
             catch (Exception error) { SetSimulationStatus($"Falha ao consultar o histórico. {error.Message}"); }
             CommandManager.InvalidateRequerySuggested();
@@ -241,6 +251,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         Confirmation = "";
         Changed(nameof(PlanDetails));
         Changed(nameof(Confirmation));
+        Changed(nameof(PlanCode));
     }
 
     private void ReloadHistory()

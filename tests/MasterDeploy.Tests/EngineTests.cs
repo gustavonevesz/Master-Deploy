@@ -87,6 +87,24 @@ public sealed class EngineTests : IDisposable
     }
 
     [Fact]
+    public async Task RetryUsesNewCodeAfterSimulatedFormattingFailure()
+    {
+        var journal = Open();
+        var inventory = new SimulatedInventory([]);
+        var engine = new SimulationEngine(inventory, journal);
+        var original = await BuildPlan(engine, inventory);
+        var failure = await engine.RunAsync(original, original.Confirmation, OperationStep.Formatting, null, CancellationToken.None);
+        Assert.Equal(OperationState.RequiresRecovery, failure.State);
+
+        var replacement = await engine.PlanAsync(Image, DeploymentMode.Direct, Firmware.Uefi, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            engine.RunAsync(replacement, original.Confirmation, null, null, CancellationToken.None));
+        var pastedCode = $"  {replacement.Confirmation.ToLowerInvariant()}\r\n";
+        var result = await engine.RunAsync(replacement, pastedCode, null, null, CancellationToken.None);
+        Assert.Equal(OperationState.Completed, result.State);
+    }
+
+    [Fact]
     public async Task CancellationBeforePartitioningIsJournaled()
     {
         var journal = Open();

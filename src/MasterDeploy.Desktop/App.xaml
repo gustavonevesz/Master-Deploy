@@ -1,0 +1,29 @@
+<Application x:Class="MasterDeploy.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+  <Application.Resources>
+    <Style TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#172B43" />
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="Margin" Value="0,0,8,8" />
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="Margin" Value="0,0,8,8" />
+      <Setter Property="MinWidth" Value="140" />
+    </Style>
+    <Style TargetType="DataGrid">
+      <Setter Property="AutoGenerateColumns" Value="False" />
+      <Setter Property="IsReadOnly" Value="True" />
+      <Setter Property="CanUserAddRows" Value="False" />
+      <Setter Property="GridLinesVisibility" Value="Horizontal" />
+      <Setter Property="HorizontalGridLinesBrush" Value="#E0E8EF" />
+      <Setter Property="AlternatingRowBackground" Value="#F3F7FA" />
+      <Setter Property="RowHeight" Value="32" />
+      <Setter Property="HeadersVisibility" Value="Column" />
+    </Style>
+  </Application.Resources>
+</Application>

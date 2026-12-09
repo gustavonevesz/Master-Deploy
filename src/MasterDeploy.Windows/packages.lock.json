@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "masterdeploy.application": {
+        "type": "Project",
+        "dependencies": {
+          "MasterDeploy.Domain": "[1.0.0, )"
+        }
+      },
+      "masterdeploy.domain": {
+        "type": "Project"
+      }
+    }
+  }
+}

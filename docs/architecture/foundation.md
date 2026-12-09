@@ -1,0 +1,36 @@
+# Arquitetura e contratos
+
+A escolha inicial é C# com .NET 10 LTS, WPF/MVVM, injeção por construtor e SQLite. A composição acontece em `App.OnStartup`. As camadas de domínio e aplicação podem ser compiladas sem WPF ou referências a APIs do Windows. O produto inicial é x64. Windows 10 e Windows 11 como imagens de destino serão validados separadamente. [Plataformas .NET no Windows](https://learn.microsoft.com/dotnet/core/install/windows)
+
+```mermaid
+flowchart LR
+  UI["Desktop · WPF/MVVM"] --> W["Windows · inventário de leitura"]
+  UI --> A["Application · simulação"]
+  UI --> I["Infrastructure · histórico e hash"]
+  W --> OS["Storage e CIM do Windows"]
+  A --> D["Domain · política e planejamento"]
+  I --> A
+  I --> DB[(SQLite)]
+```
+
+## ADR 001 · Fronteiras de descoberta e simulação
+
+A consulta real usa um script incorporado e fixo em PowerShell, iniciado por caminho do sistema. Combina `Get-Disk`, `Get-Partition`, `Win32_DiskDrive` e `Win32_PnPEntity`. A evidência física é exibida e exportável. A UI só cria planos no `SimulationEngine`, que recebe o tipo concreto `SimulatedInventory`. Esse inventário não aceita caminhos de arquivos nem encaminha chamadas de armazenamento ao sistema operacional. [MSFT_Disk](https://learn.microsoft.com/windows-hardware/drivers/storage/msft-disk), [MSFT_Partition](https://learn.microsoft.com/windows-hardware/drivers/storage/msft-partition)
+
+## ADR 002 · Autorização vinculada a plano sintético
+
+O motor emite um plano imutável com identidade composta, revisão, partições, imagem, modalidade, firmware e código aleatório. Identificação assistida tira duas amostras após o inventário inicial. Uma troca de composição, número, identidade ou partições invalida a autorização. A revisão e a identidade são examinadas sob o mesmo bloqueio das etapas sintéticas. O motor permite uma operação de cada vez e consome cada plano autorizado uma única vez.
+
+Fluxo de simulação: capturar inventário → conectar destino → observar estabilidade → validar plano → confirmar código → persistir a autorização → revalidar cada etapa → verificar resultado → registrar conclusão, falha ou recuperação. Uma sessão interrompida é marcada ao reabrir. Cada nova execução exige plano e confirmação novos.
+
+## ADR 003 · Auditoria local
+
+O SQLite armazena eventos de simulação com identificador, data UTC, estado, etapa e detalhe. Os valores usam parâmetros SQL. A migração inicial e seu número de versão são gravados na mesma transação. Para cada etapa, a gravação de auditoria precede o efeito simulado. A aplicação usa um arquivo bloqueado por perfil para serializar inicialização e recuperação do histórico. Cada operação tem um estado derivável do evento mais recente. O banco serve como histórico. A identidade do alvo deriva do inventário corrente.
+
+## ADR 004 · Layouts
+
+Os perfis UEFI e Legacy da simulação são distintos. O layout direto UEFI prevê EFI/FAT32, MSR, Windows e recuperação. Legacy prevê sistema ativo, Windows e recuperação. O perfil de instalador reserva espaço para os arquivos de instalação e marca a divisão WIM no cenário FAT32. O modelo inicial usa alinhamento de 1 MiB e limites conservadores. Setores, tamanho de WinRE, arquivos individuais, boot e compatibilidade com firmware e controladores exigem validação na integração futura. [UEFI/GPT](https://learn.microsoft.com/windows-hardware/manufacture/desktop/configure-uefigpt-based-hard-drive-partitions), [BIOS/MBR](https://learn.microsoft.com/windows-hardware/manufacture/desktop/configure-biosmbr-based-hard-drive-partitions), [Ferramentas de implantação](https://learn.microsoft.com/windows/deployment/windows-deployment-scenarios-and-tools)
+
+## Contratos para operações físicas
+
+A fronteira futura terá UI sem elevação e processo auxiliar isolado, elevado pelo UAC somente para comandos definidos pela aplicação. O auxiliar autentica o par, valida sessão, vincula autorização descartável ao plano e mapeia caminhos críticos e volumes à topologia física corrente. O contrato deve levar identidade composta, revisão de evidências, identificadores de volume e a identidade da ISO. Erros, cancelamento e alterações de topologia invalidam a sessão. A proposta depende de prova de que cada ferramenta escreve no destino fixado mesmo sob substituição do disco durante a chamada. [Mapeamento de extensões de volume](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_volume_get_volume_disk_extents)

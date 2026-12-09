@@ -1,0 +1,21 @@
+# Manual inicial do técnico
+
+## Dispositivos e diagnóstico
+
+Abra **Dispositivos e diagnóstico**. A listagem é consultada ao iniciar e a cada 12 segundos enquanto a aba está selecionada. Para conferir uma mudança imediatamente, use **Atualizar inventário**. Selecione um disco e confira partições, estado e saúde. Exporte o relatório JSON após uma consulta bem-sucedida. O relatório omite caminho do dispositivo e número de série. Os dados ficam onde o técnico escolheu salvá-los.
+
+## ISO
+
+Em **Verificar ISO**, selecione o arquivo e informe um SHA-256 de uma fonte em que você confia, se disponível. Verifique o resultado da comparação. A tela mede os bytes do arquivo. A leitura de estrutura, versões e edições será integrada à inspeção de imagem.
+
+## Simulação
+
+Abra **Preparar em simulação**. Capture o inventário enquanto o SSD virtual está desconectado. Conecte o SSD virtual, escolha imagem, modalidade e firmware e clique em **Gerar plano**. Confira modelo, capacidade, partições, procedimento e código. Digite o código e execute. Para ensaiar falha, selecione **Injetar falha ao formatar**. É possível desconectar o dispositivo virtual durante uma simulação para testar a interrupção por mudança do alvo. O **Histórico simulado** mostra as etapas registradas e o estado resultante.
+
+## Distribuição de desenvolvimento
+
+```powershell
+dotnet publish src/MasterDeploy.Desktop -c Release -r win-x64 --self-contained true -p:NuGetLockFilePath=obj/packages.publish.lock.json -o artifacts/win-x64
+```
+
+Copie a pasta publicada para um percurso local gravável para a equipe de distribuição e execute `MasterDeploy.Desktop.exe` sem elevação. Para atualizar a cópia portátil, encerre a aplicação antes de substituir a pasta do programa. Para removê-la, encerre e remova a pasta publicada. O histórico do perfil é separado dos binários. Preserve ou remova esse histórico conforme a política aplicável. Assinatura corporativa, instalador e desinstalação gerenciada são itens da fase de distribuição.

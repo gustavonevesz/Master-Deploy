@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+.vs/
+TestResults/
+artifacts/
+*.user
+*.sqlite*
+*.iso
+*.wim
+*.esd
+*.swm

@@ -1,0 +1,133 @@
+<Window x:Class="MasterDeploy.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Master Deploy" Icon="MasterDeploy.ico" Width="1140" Height="780" MinWidth="860" MinHeight="630"
+        WindowStartupLocation="CenterScreen" Background="#EDF2F6" FontFamily="Segoe UI" FontSize="14">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#102B43" Padding="24,18">
+      <Grid>
+        <StackPanel>
+          <TextBlock Text="Master Deploy" FontSize="27" FontWeight="SemiBold" Foreground="White" />
+          <TextBlock Text="Preparação e diagnóstico de armazenamento" Foreground="#BFD1E1" />
+        </StackPanel>
+        <Border Background="#244962" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="12,6" CornerRadius="4">
+          <TextBlock Text="Master Health  ·  Tecnologia da Informação" Foreground="White" />
+        </Border>
+      </Grid>
+    </Border>
+
+    <TabControl x:Name="WorkspaceTabs" Margin="20,16" Padding="16" Background="White">
+      <TabItem Header="Dispositivos e diagnóstico">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="2*" /><RowDefinition Height="*" /><RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <StackPanel Margin="0,0,0,8">
+            <TextBlock Text="Inventário do Windows" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding InventoryStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,10" />
+            <WrapPanel>
+              <Button Content="Atualizar inventário" Command="{Binding Refresh}" />
+              <Button Content="Exportar diagnóstico" Command="{Binding ExportDiagnostics}" />
+            </WrapPanel>
+          </StackPanel>
+          <DataGrid Grid.Row="1" ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" AutomationProperties.Name="Discos detectados">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Disco" Binding="{Binding Disk.Number}" Width="55" />
+              <DataGridTextColumn Header="Modelo" Binding="{Binding Disk.Model}" Width="*" />
+              <DataGridTextColumn Header="Capacidade" Binding="{Binding Disk.Capacity}" Width="155" />
+              <DataGridTextColumn Header="Barramento" Binding="{Binding Disk.Bus}" Width="105" />
+              <DataGridTextColumn Header="Estilo" Binding="{Binding Disk.Style}" Width="76" />
+              <DataGridTextColumn Header="Segurança" Binding="{Binding Classification}" Width="175" />
+            </DataGrid.Columns>
+          </DataGrid>
+          <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <TextBlock DockPanel.Dock="Top" Text="{Binding SelectedDetails}" TextWrapping="Wrap" Margin="0,0,0,6" />
+            <DataGrid ItemsSource="{Binding SelectedDevice.Disk.Partitions}" AutomationProperties.Name="Partições do disco selecionado">
+              <DataGrid.Columns>
+                <DataGridTextColumn Header="Partição" Binding="{Binding Number}" Width="75" />
+                <DataGridTextColumn Header="Tipo" Binding="{Binding Type}" Width="*" />
+                <DataGridTextColumn Header="Letra" Binding="{Binding Letter}" Width="75" />
+                <DataGridTextColumn Header="Tamanho (bytes)" Binding="{Binding Size, StringFormat=N0}" Width="145" />
+              </DataGrid.Columns>
+            </DataGrid>
+          </DockPanel>
+          <DockPanel Grid.Row="3" Margin="0,10,0,0">
+            <TextBlock DockPanel.Dock="Top" Text="Observações do diagnóstico" FontWeight="SemiBold" Margin="0,0,0,4" />
+            <TextBox Text="{Binding Diagnostics, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
+                     VerticalScrollBarVisibility="Auto" Padding="8" AutomationProperties.Name="Observações do diagnóstico" />
+          </DockPanel>
+        </Grid>
+      </TabItem>
+
+      <TabItem Header="Verificar ISO">
+        <StackPanel MaxWidth="750" HorizontalAlignment="Left">
+          <TextBlock Text="Verificação SHA-256" FontSize="22" FontWeight="SemiBold" />
+          <TextBlock Text="Selecione uma ISO local. Use uma referência de uma fonte confiável para comparar o hash."
+                     TextWrapping="Wrap" Margin="0,4,0,14" />
+          <Button Content="Selecionar arquivo…" Command="{Binding SelectIso}" HorizontalAlignment="Left" />
+          <TextBlock Text="{Binding IsoPath}" TextWrapping="Wrap" Margin="0,4,0,10" />
+          <Label Content="SHA-256 de referência (opcional)" Target="{Binding ElementName=HashInput}" Padding="0,4" />
+          <TextBox x:Name="HashInput" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}" Padding="8" Margin="0,0,0,10" />
+          <Button Content="Calcular e comparar" Command="{Binding VerifyIso}" HorizontalAlignment="Left" />
+          <TextBox Text="{Binding IsoResult, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
+                   AutomationProperties.Name="Resultado da verificação" />
+        </StackPanel>
+      </TabItem>
+
+      <TabItem Header="Preparar em simulação">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <Border Background="#FFF0CA" Padding="10" Margin="0,0,0,10" CornerRadius="4">
+              <TextBlock Text="MODO DE SIMULAÇÃO  ·  Dispositivos, imagens e resultados sintéticos" FontWeight="SemiBold" />
+            </Border>
+            <TextBlock Text="1. Identificação assistida" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock Text="Desconecte o SSD virtual, capture o inventário e conecte o SSD virtual para gerar o plano."
+                       TextWrapping="Wrap" Margin="0,0,0,8" />
+            <WrapPanel>
+              <Button Content="Desconectar SSD virtual" Command="{Binding Disconnect}" />
+              <Button Content="Capturar inventário" Command="{Binding Capture}" />
+              <Button Content="Conectar SSD virtual" Command="{Binding Connect}" />
+            </WrapPanel>
+            <TextBlock Text="{Binding SimDevices}" TextWrapping="Wrap" Margin="0,0,0,10" />
+            <TextBlock Text="2. Planejamento" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <WrapPanel>
+              <ComboBox ItemsSource="{Binding Images}" SelectedItem="{Binding Image}" DisplayMemberPath="Name" AutomationProperties.Name="Imagem simulada" />
+              <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode}" AutomationProperties.Name="Modalidade" />
+              <ComboBox ItemsSource="{Binding Firmwares}" SelectedItem="{Binding Firmware}" AutomationProperties.Name="Firmware" />
+              <Button Content="Gerar plano" Command="{Binding GeneratePlan}" />
+            </WrapPanel>
+            <TextBox Text="{Binding PlanDetails, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Padding="8"
+                     AutomationProperties.Name="Detalhes do plano" Margin="0,0,0,10" />
+            <TextBlock Text="3. Confirmar e acompanhar" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <Label Content="Digite o código informado no plano" Target="{Binding ElementName=ConfirmationInput}" Padding="0,4" />
+            <TextBox x:Name="ConfirmationInput" Text="{Binding Confirmation, UpdateSourceTrigger=PropertyChanged}"
+                     HorizontalAlignment="Left" Width="270" Padding="8" Margin="0,0,0,8" />
+            <WrapPanel>
+              <CheckBox Content="Injetar falha ao formatar" IsChecked="{Binding FailFormatting}" Margin="0,7,12,0" />
+              <Button Content="Executar simulação" Command="{Binding Run}" />
+              <Button Content="Cancelar" Command="{Binding Cancel}" />
+            </WrapPanel>
+            <TextBlock Text="{Binding SimulationStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Histórico simulado">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="Histórico de simulação" FontSize="22" FontWeight="SemiBold" />
+            <TextBlock Text="Últimos 200 eventos registrados neste perfil do Windows." Margin="0,4,0,0" />
+          </StackPanel>
+          <DataGrid ItemsSource="{Binding History}" AutomationProperties.Name="Histórico de simulação">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Horário local" Binding="{Binding LocalTime}" Width="155" />
+              <DataGridTextColumn Header="Operação" Binding="{Binding Event.Id}" Width="265" />
+              <DataGridTextColumn Header="Estado" Binding="{Binding State}" Width="155" />
+              <DataGridTextColumn Header="Detalhe" Binding="{Binding Detail}" Width="*" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </DockPanel>
+      </TabItem>
+    </TabControl>
+  </DockPanel>
+</Window>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../MasterDeploy.Application/MasterDeploy.Application.csproj" />
+    <EmbeddedResource Include="ReadStorage.ps1" LogicalName="MasterDeploy.ReadStorage.ps1" />
+  </ItemGroup>
+</Project>

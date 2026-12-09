@@ -1,0 +1,374 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Windows.Input;
+using MasterDeploy.Application;
+using MasterDeploy.Domain;
+using MasterDeploy.Infrastructure;
+using MasterDeploy.Windows;
+using Microsoft.Win32;
+
+namespace MasterDeploy.Desktop;
+
+public sealed class DashboardViewModel : INotifyPropertyChanged
+{
+    private const long GiB = 1L << 30;
+    private readonly SimulatedInventory inventory;
+    private readonly SimulationEngine engine;
+    private readonly IOperationJournal journal;
+    private readonly WindowsStorage windowsStorage;
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? running;
+    private StorageObservation? observation;
+    private DeploymentPlan? plan;
+    private bool planning;
+    private bool refreshing;
+    private bool hashing;
+
+    internal static DiskSnapshot InternalDisk { get; } = new(0, "Sistema virtual", 512 * GiB, "NVMe",
+        "synthetic-system-id", "MD-SYSTEM", "synthetic/system", true, true, false, false, false, "Healthy", "Online", "GPT", []);
+
+    private static readonly DiskSnapshot ExternalDisk = new(3, "SSD USB virtual", 128 * GiB, "USB",
+        "synthetic-target-id", "MD-USB-128", "synthetic/usb", false, false, false, false, false, "Healthy", "Online", "GPT",
+        [new PartitionSnapshot(1, 1 << 20, 100 * GiB, "Dados", "T")]);
+
+    public DashboardViewModel(SimulatedInventory inventory, SimulationEngine engine, IOperationJournal journal, WindowsStorage windowsStorage)
+    {
+        this.inventory = inventory;
+        this.engine = engine;
+        this.journal = journal;
+        this.windowsStorage = windowsStorage;
+        Refresh = new ActionCommand(RefreshAsync, () => !refreshing);
+        ExportDiagnostics = new ActionCommand(ExportAsync, () => observation is not null);
+        SelectIso = new ActionCommand(ChooseIso, () => !hashing);
+        VerifyIso = new ActionCommand(VerifyAsync, () => !hashing && IsoPath.Length > 0);
+        Connect = new ActionCommand(() => ChangeConnection(true), () => !Connected);
+        Disconnect = new ActionCommand(() => ChangeConnection(false), () => Connected);
+        Capture = new ActionCommand(CaptureInventory, () => !Connected && !IsSimulating && !planning);
+        GeneratePlan = new ActionCommand(PlanAsync, () => Connected && !IsSimulating && !planning);
+        Run = new ActionCommand(RunAsync, () => plan is not null && Confirmation.Length > 0 && !IsSimulating);
+        Cancel = new ActionCommand(() => running?.Cancel(), () => IsSimulating);
+        ReloadHistory();
+    }
+
+    public SimulationImage[] Images { get; } =
+    [
+        new("Windows 11 Pro x64 (simulado)", 11, "Pro", "x64", 25 * GiB, 6 * GiB, 5 * GiB, 2),
+        new("Windows 10 Pro x64 (simulado)", 10, "Pro", "x64", 20 * GiB, 4 * GiB, 3 * GiB, 2)
+    ];
+    public string[] Modes { get; } = ["Instalação direta", "Mídia instaladora"];
+    public string[] Firmwares { get; } = ["UEFI", "Legacy"];
+
+    public string Mode { get => field; set { field = value; InvalidatePlan(); } } = "Instalação direta";
+    public string Firmware { get => field; set { field = value; InvalidatePlan(); } } = "UEFI";
+    public SimulationImage? Image { get => field ?? Images[0]; set { field = value; InvalidatePlan(); } }
+    public bool FailFormatting { get; set; }
+
+    public string InventoryStatus { get; private set; } = "Aguardando consulta apenas de leitura.";
+    public string Diagnostics { get; private set; } = "";
+    public IReadOnlyList<DeviceRow> Devices { get; private set; } = [];
+    public DeviceRow? SelectedDevice { get => field; set { field = value; Changed(nameof(SelectedDetails)); } }
+    public string SelectedDetails => SelectedDevice is { Disk: var disk }
+        ? $"Disco {disk.Number}  ·  Fabricante: {disk.Manufacturer ?? "indisponível"}  ·  Série: {disk.Serial ?? "indisponível"}  ·  " +
+          $"Estado: {disk.Status ?? "indisponível"}  ·  Saúde: {disk.Health ?? "indisponível"}  ·  Escrita bloqueada: {YesNo(disk.IsReadOnly)}"
+        : "Selecione um disco para ver detalhes e partições.";
+    public string IsoPath { get; private set; } = "";
+    public string ExpectedHash { get => field; set { field = value; IsoResult = ""; Changed(nameof(IsoResult)); } } = "";
+    public string IsoResult { get; private set; } = "";
+    public string SimDevices => Connected ? "Disco 0 protegido · Disco 3 SSD USB conectado" : "Disco 0 protegido · SSD USB desconectado";
+    public string PlanDetails { get; private set; } = "";
+    public string Confirmation { get => field; set { field = value; CommandManager.InvalidateRequerySuggested(); } } = "";
+    public string SimulationStatus { get; private set; } = "Capture o inventário para iniciar.";
+    public IReadOnlyList<HistoryRow> History { get; private set; } = [];
+    public bool IsSimulating => running is not null;
+    private bool Connected => inventory.Read().Disks.Any(disk => disk.Number == ExternalDisk.Number);
+
+    public ICommand Refresh { get; }
+    public ICommand ExportDiagnostics { get; }
+    public ICommand SelectIso { get; }
+    public ICommand VerifyIso { get; }
+    public ICommand Connect { get; }
+    public ICommand Disconnect { get; }
+    public ICommand Capture { get; }
+    public ICommand GeneratePlan { get; }
+    public ICommand Run { get; }
+    public ICommand Cancel { get; }
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public async Task RefreshAsync()
+    {
+        if (refreshing || lifetime.IsCancellationRequested)
+            return;
+
+        refreshing = true;
+        InventoryStatus = "Consultando o Windows em modo de leitura…";
+        Changed(nameof(InventoryStatus));
+        try
+        {
+            var result = await windowsStorage.ReadAsync(lifetime.Token);
+            var snapshot = new InventorySnapshot(0, result.Disks);
+            var selected = SelectedDevice?.Disk;
+            Devices = result.Disks.Select(disk =>
+                new DeviceRow(disk, Describe(StoragePolicy.Classify(disk, snapshot, simulation: false)))).ToArray();
+            Changed(nameof(Devices));
+            SelectedDevice = Devices.FirstOrDefault(row => selected is not null && StoragePolicy.SameDisk(row.Disk, selected));
+            Changed(nameof(SelectedDevice));
+            observation = result;
+            var findings = HardwareDiagnostics.Analyze(result);
+            Diagnostics = findings.Count == 0 ? "As fontes consultadas não sinalizaram ocorrências." : string.Join(
+                Environment.NewLine + Environment.NewLine, findings.Select(finding => string.Join(Environment.NewLine,
+                    new[] { finding.Observation, finding.PossibleCause, finding.Action }.OfType<string>())));
+            InventoryStatus = $"{Devices.Count} disco(s) · {result.PlugAndPlay.Length} dispositivo(s) PnP de armazenamento · {DateTime.Now:t}";
+        }
+        catch (Exception error) when (!lifetime.IsCancellationRequested)
+        {
+            observation = null;
+            Devices = [];
+            SelectedDevice = null;
+            Diagnostics = "";
+            InventoryStatus = error.Message;
+            Changed(nameof(Devices));
+            Changed(nameof(SelectedDevice));
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            refreshing = false;
+            Changed(nameof(Diagnostics));
+            Changed(nameof(InventoryStatus));
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        if (observation is not { } result) return;
+        var dialog = new SaveFileDialog { FileName = "master-deploy-diagnostico.json", Filter = "Relatório JSON|*.json" };
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var report = new
+            {
+                CapturedAt = DateTimeOffset.Now,
+                Findings = HardwareDiagnostics.Analyze(result),
+                Disks = result.Disks.Select(disk => new { disk.Number, disk.Model, disk.Bus, disk.Size, disk.Style, disk.Health, disk.Status }),
+                result.PlugAndPlay
+            };
+            await File.WriteAllTextAsync(dialog.FileName, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }), lifetime.Token);
+            InventoryStatus = "Relatório de diagnóstico exportado.";
+        }
+        catch (Exception error) { InventoryStatus = error.Message; }
+        Changed(nameof(InventoryStatus));
+    }
+
+    private void ChooseIso()
+    {
+        var dialog = new OpenFileDialog { Filter = "Imagens ISO|*.iso", CheckFileExists = true };
+        if (dialog.ShowDialog() != true) return;
+        IsoPath = dialog.FileName;
+        IsoResult = "";
+        Changed(nameof(IsoPath));
+        Changed(nameof(IsoResult));
+    }
+
+    private async Task VerifyAsync()
+    {
+        hashing = true;
+        var expected = ExpectedHash;
+        IsoResult = "Calculando SHA-256…";
+        Changed(nameof(IsoResult));
+        try
+        {
+            var result = await IsoHash.ReadAsync(IsoPath, expected, lifetime.Token);
+            if (ExpectedHash == expected)
+            {
+                var comparison = result.MatchesReference switch
+                {
+                    true => "Hash coincide com a referência informada.",
+                    false => "Hash diverge da referência informada.",
+                    null => "Referência SHA-256 ausente."
+                };
+                IsoResult = $"{result.Bytes:N0} bytes\n{result.Sha256}\n{comparison}";
+            }
+        }
+        catch (Exception error) { IsoResult = error.Message; }
+        finally
+        {
+            hashing = false;
+            Changed(nameof(IsoResult));
+        }
+    }
+
+    private void ChangeConnection(bool connect)
+    {
+        if (connect) inventory.Connect(ExternalDisk);
+        else inventory.Disconnect(ExternalDisk.Number);
+        InvalidatePlan();
+        Changed(nameof(SimDevices));
+    }
+
+    private void CaptureInventory()
+    {
+        InvalidatePlan();
+        engine.CaptureBaseline();
+        SetSimulationStatus("Inventário capturado. Conecte o SSD virtual.");
+    }
+
+    private async Task PlanAsync()
+    {
+        InvalidatePlan();
+        planning = true;
+        try
+        {
+            var image = Image ?? Images[0];
+            var mode = Mode;
+            var firmware = Firmware;
+            var generated = await engine.PlanAsync(image, mode == Modes[0] ? DeploymentMode.Direct : DeploymentMode.Installer,
+                firmware == Firmwares[0] ? Domain.Firmware.Uefi : Domain.Firmware.Legacy, lifetime.Token);
+            if (mode != Mode || firmware != Firmware || image != (Image ?? Images[0]) || generated.InventoryRevision != inventory.Read().Revision)
+                throw new InvalidOperationException("O inventário ou as opções do plano mudaram. Gere um novo plano.");
+            plan = generated;
+            var disk = plan.Disk;
+            PlanDetails = $"{disk.Model} · disco {disk.Number} · {disk.Bus} · {disk.Capacity} · série {disk.Serial}\n" +
+                $"{image.Name} · {Mode} · {Firmware}/{(plan.Firmware == Domain.Firmware.Uefi ? "GPT" : "MBR")}\n" +
+                $"Partições existentes: {string.Join(", ", disk.Partitions.Select(part => $"{part.Number} ({part.Type})"))}\n" +
+                string.Join("\n", plan.Partitions.Select(part => $"{part.Role} · {part.FileSystem} · {part.Size / (double)GiB:N2} GiB")) +
+                (plan.SplitWim ? "\nO plano prevê a divisão do install.wim." : "") +
+                $"\nO equivalente real deste plano apagaria todas as partições do destino. Código: {plan.Confirmation}";
+            Changed(nameof(PlanDetails));
+            SetSimulationStatus("Confirme o plano para iniciar a simulação.");
+        }
+        catch (Exception error) { SetSimulationStatus(error.Message); }
+        finally
+        {
+            planning = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        if (plan is not { } current) return;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        running = cancellation;
+        CommandManager.InvalidateRequerySuggested();
+        try
+        {
+            var callback = new Progress<OperationEvent>(entry =>
+            {
+                if (ReferenceEquals(running, cancellation))
+                    SetSimulationStatus(new HistoryRow(entry).Detail);
+            });
+            var confirmation = Confirmation;
+            var failAt = FailFormatting ? OperationStep.Formatting : (OperationStep?)null;
+            var result = await Task.Run(() => engine.RunAsync(current, confirmation, failAt, callback, cancellation.Token));
+            InvalidatePlan();
+            SetSimulationStatus($"{new HistoryRow(result).State}. {result.Detail}");
+        }
+        catch (Exception error) { SetSimulationStatus(error.Message); }
+        finally
+        {
+            running = null;
+            try { ReloadHistory(); }
+            catch (Exception error) { SetSimulationStatus($"Falha ao consultar o histórico. {error.Message}"); }
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    public void Stop() => lifetime.Cancel();
+
+    private void InvalidatePlan()
+    {
+        plan = null;
+        PlanDetails = "";
+        Confirmation = "";
+        Changed(nameof(PlanDetails));
+        Changed(nameof(Confirmation));
+    }
+
+    private void ReloadHistory()
+    {
+        History = journal.Read(200).Select(entry => new HistoryRow(entry)).ToArray();
+        Changed(nameof(History));
+    }
+
+    private void SetSimulationStatus(string message)
+    {
+        SimulationStatus = message;
+        Changed(nameof(SimulationStatus));
+    }
+
+    private void Changed([CallerMemberName] string? property = null)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private static string YesNo(bool? value) => value switch { true => "sim", false => "não", null => "indisponível" };
+
+    private static string Describe(DiskSafety state) => state switch
+    {
+        DiskSafety.Protected => "Protegido",
+        DiskSafety.Offline => "Offline",
+        DiskSafety.ReadOnly => "Escrita bloqueada",
+        DiskSafety.Incompatible => "Incompatível",
+        DiskSafety.Unstable => "Diagnóstico necessário",
+        DiskSafety.Unidentified => "Identificação insuficiente",
+        _ => "Inventário somente leitura"
+    };
+}
+
+public sealed record DeviceRow(DiskSnapshot Disk, string Classification);
+
+public sealed record HistoryRow(OperationEvent Event)
+{
+    public string LocalTime => Event.At.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+    public string State => Event.State switch
+    {
+        OperationState.Running => "Em andamento",
+        OperationState.Completed => "Concluída",
+        OperationState.Failed => "Falhou",
+        OperationState.RequiresRecovery => "Requer recuperação",
+        OperationState.Cancelled => "Cancelada",
+        OperationState.Interrupted => "Interrompida",
+        _ => Event.State.ToString()
+    };
+    public string Detail => Event.Step is { } step ? $"{StepName(step)} · {Event.Detail}" : Event.Detail;
+
+    private static string StepName(OperationStep step) => step switch
+    {
+        OperationStep.Preparing => "Preparação",
+        OperationStep.Partitioning => "Particionamento",
+        OperationStep.Formatting => "Formatação",
+        OperationStep.ApplyingImage => "Aplicação da imagem",
+        OperationStep.CopyingSetup => "Cópia do instalador",
+        OperationStep.ConfiguringBoot => "Configuração de inicialização",
+        OperationStep.ConfiguringRecovery => "Configuração de recuperação",
+        OperationStep.Verifying => "Verificação",
+        _ => step.ToString()
+    };
+}
+
+internal sealed class ActionCommand(Func<Task> execute, Func<bool> enabled) : ICommand
+{
+    public ActionCommand(Action execute, Func<bool> enabled) : this(() =>
+    {
+        execute();
+        return Task.CompletedTask;
+    }, enabled) { }
+
+    public event EventHandler? CanExecuteChanged
+    {
+        add => CommandManager.RequerySuggested += value;
+        remove => CommandManager.RequerySuggested -= value;
+    }
+
+    public bool CanExecute(object? parameter) => enabled();
+
+    public async void Execute(object? parameter)
+    {
+        if (CanExecute(parameter))
+            await execute();
+    }
+}

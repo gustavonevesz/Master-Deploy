@@ -3,16 +3,26 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Master Deploy" Icon="MasterDeploy.ico" Width="1140" Height="780" MinWidth="860" MinHeight="630"
         WindowStartupLocation="CenterScreen" Background="#EDF2F6" FontFamily="Segoe UI" FontSize="14">
+  <Window.Resources>
+    <ResourceDictionary Source="Brand.xaml" />
+  </Window.Resources>
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="#102B43" Padding="24,18">
+    <Border DockPanel.Dock="Top" Background="#0D2436" Padding="24,16">
       <Grid>
-        <StackPanel>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <Image Width="48" Height="48" Margin="0,0,14,0" Source="{StaticResource MasterDeployMark}" />
+        <StackPanel Grid.Column="1" VerticalAlignment="Center">
           <TextBlock Text="Master Deploy" FontSize="27" FontWeight="SemiBold" Foreground="White" />
           <TextBlock Text="Preparação e diagnóstico de armazenamento" Foreground="#BFD1E1" />
         </StackPanel>
-        <Border Background="#244962" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="12,6" CornerRadius="4">
-          <TextBlock Text="Master Health  ·  Tecnologia da Informação" Foreground="White" />
-        </Border>
+        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="20,0,0,0">
+          <TextBlock Text="Master Health" FontWeight="SemiBold" Foreground="#EAF4F8" />
+          <TextBlock Text="Tecnologia da Informação" FontSize="12" Foreground="#BFD1E1" />
+        </StackPanel>
       </Grid>
     </Border>
 

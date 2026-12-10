@@ -9,7 +9,7 @@ namespace MasterDeploy.StorageLab;
 internal static partial class LabHost
 {
     internal static async Task RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
-        bool swapDuringApply = false, bool useWinPeImage = false)
+        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         iso = RequireLocalFile(iso, ".iso");
@@ -30,8 +30,11 @@ internal static partial class LabHost
         var before = diskFiles.Select(Hash).ToArray();
         string?[] expected = [.. before];
         expected[1] = deploying ? null : ExpectedTargetHash(targetDisk);
-        var guestCommand = useWinPeImage ? "guest-smoke" : deploying ? $"guest-deploy {imageIndex}" : "guest";
-        Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand);
+        if (copyImage)
+            expected[1] = CreateCopyFixtures(run);
+        var guestCommand = copyImage ? "guest-copy-swap" : useWinPeImage ? "guest-smoke"
+            : deploying ? $"guest-deploy {imageIndex}" : "guest";
+        Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage);
         var traceDisk = PathInRun("trace.raw");
         CreateTraceDisk(traceDisk);
 
@@ -136,11 +139,11 @@ internal static partial class LabHost
         }).ToArray();
         bool success = guestPassed && process.ExitCode == 0 && reportDisks.All(disk => disk.MatchesExpectation) &&
             (!useWinPeImage || guestLog.Contains("DEPLOY:target-path-exit 0", StringComparison.Ordinal)) &&
-            Evidence(deploying, swapDuringApply).All(token => guestLog.Contains(token, StringComparison.Ordinal));
+            Evidence(deploying, swapDuringApply, copyImage).All(token => guestLog.Contains(token, StringComparison.Ordinal));
         var report = new
         {
             StartedAt = began, FinishedAt = DateTimeOffset.Now,
-            Mode = useWinPeImage ? "smoke"
+            Mode = copyImage ? "copy-swap" : useWinPeImage ? "smoke"
                 : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
             ImageIndex = imageIndex, IsoSha256 = deploying ? Hash(iso) : null,
             SwapRequested = swapRequested, GuestPassed = guestPassed, Success = success, Failure = failure,
@@ -153,8 +156,9 @@ internal static partial class LabHost
             throw new InvalidOperationException(failure ?? "O relatório da VM não contém todas as evidências exigidas.");
     }
 
-    private static string[] Evidence(bool deploying, bool swapping) =>
-        !deploying ? ["LAB:system-blocked", "LAB:target-write-ok", "LAB:held-handle-blocked", "LAB:replacement-blocked"]
+    private static string[] Evidence(bool deploying, bool swapping, bool copyImage) =>
+        copyImage ? ["LAB:system-blocked", "LAB:image-verified", "LAB:image-interrupted-blocked", "LAB:replacement-blocked"]
+        : !deploying ? ["LAB:system-blocked", "LAB:target-write-ok", "LAB:held-handle-blocked", "LAB:replacement-blocked"]
         : swapping ? ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-start", "DEPLOY:target-lost",
             "LAB:replacement-blocked", "DEPLOY:swap-stopped"]
         : ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-exit 0", "DEPLOY:bcdboot-exit 0",
@@ -201,6 +205,26 @@ internal static partial class LabHost
         byte[] expected = File.ReadAllBytes(path);
         LabGuest.Marker.CopyTo(expected.AsSpan(LabGuest.MarkerOffset));
         return Convert.ToHexString(SHA256.HashData(expected));
+    }
+
+    private static string CreateCopyFixtures(string folder)
+    {
+        static byte[] Image(byte marker)
+        {
+            var data = new byte[LabGuest.DiskBytes];
+            data.AsSpan(512).Fill(marker);
+            data[440] = marker;
+            data[510] = 0x55;
+            data[511] = 0xAA;
+            return data;
+        }
+
+        byte[] first = Image(0xA1);
+        byte[] second = Image(0xB2);
+        File.WriteAllBytes(Path.Combine(folder, "FIRST.RAW"), first);
+        File.WriteAllBytes(Path.Combine(folder, "SECOND.RAW"), second);
+        second.AsSpan(0, LabGuest.ImageBlockBytes).CopyTo(first);
+        return Convert.ToHexString(SHA256.HashData(first));
     }
 
     private static string Hash(string path)

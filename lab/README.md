@@ -27,6 +27,12 @@ A execução pode levar alguns minutos com emulação por software. Ela usa uma 
 
 O relatório registra falhas de boot, de consulta de identidade e de execução. O disco protegido representa o cenário de seleção incorreta.
 
+O comando `copy-swap` testa substituição de conteúdo em blocos no mesmo dispositivo virtual. Ele grava uma imagem sintética de 32 MiB, relê toda a unidade e verifica o SHA-256. Em seguida, inicia a segunda imagem. Após gravar o primeiro bloco de 1 MiB, o QEMU troca o disco USB virtual. O verificador exige que a segunda gravação pare e que o conteúdo parcial esperado exista apenas no disco original. Os discos protegido e substituto devem conservar os hashes iniciais.
+
+```powershell
+& .\artifacts\vm-lab\runner\MasterDeploy.StorageLab.exe copy-swap $qemu $iso $artifacts
+```
+
 ## Instalar a imagem e conferir o boot na VM
 
 O ensaio rápido `smoke` aplica o WinPE x64 do índice 1 de `sources/boot.wim` da ISO. Ele usa o mesmo particionamento, as verificações de destino e as ferramentas de boot do ensaio completo. O DISM também configura o caminho de inicialização da imagem WinPE para `X:\`. Depois de `boot`, a evidência esperada é o prompt do WinPE iniciado pelo disco virtual. [Instalação do WinPE em disco](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-install-on-a-hard-drive--flat-boot-or-non-ram) · [Configuração da raiz do WinPE com DISM](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-windows-pe-servicing-command-line-options?view=windows-11)

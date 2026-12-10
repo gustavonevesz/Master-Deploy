@@ -47,6 +47,18 @@ public sealed class ReadOnlyTests
         Assert.NotNull(finding.Action);
     }
 
+    [Theory]
+    [InlineData(@"\\.\PhysicalDrive1")]
+    [InlineData(@"\\?\GLOBALROOT\Device\Harddisk1#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}")]
+    public void InterfaceEvidenceRejectsPathsOutsideTheDiskInterface(string path)
+    {
+        var disk = DashboardViewModel.InternalDisk with { Number = 1, DevicePath = path };
+        var evidence = StorageVolumes.ObserveInterface(disk);
+        Assert.Equal(1, evidence.ExpectedDisk);
+        Assert.Null(evidence.ObservedDisk);
+        Assert.Contains("PnP", evidence.Issue);
+    }
+
     [Fact]
     public async Task SingleScreenRechecksTheSsdAndExportsTheEntireSession()
     {

@@ -15,6 +15,11 @@ internal static class Program
                     return 0;
                 case ["guest"]:
                     return LabGuest.Run();
+                case ["copy-swap", var qemu, var windowsIso, var artifacts]:
+                    LabHost.RunAsync(qemu, windowsIso, artifacts, copyImage: true).GetAwaiter().GetResult();
+                    return 0;
+                case ["guest-copy-swap"]:
+                    return LabGuest.RunImageCopy();
                 case ["deploy" or "deploy-swap", var qemu, var windowsIso, var artifacts, var index]
                     when int.TryParse(index, out var imageIndex) && imageIndex > 0:
                     LabHost.RunAsync(qemu, windowsIso, artifacts, imageIndex, args[0] == "deploy-swap")
@@ -31,7 +36,7 @@ internal static class Program
                     LabHost.BootAsync(qemu, run).GetAwaiter().GetResult();
                     return 0;
                 default:
-                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run|smoke|deploy|deploy-swap <qemu.exe> <Windows.iso> <artifacts> [índice]");
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run|copy-swap|smoke|deploy|deploy-swap <qemu.exe> <Windows.iso> <artifacts> [índice]");
                     Console.Error.WriteLine("Uso: MasterDeploy.StorageLab boot <qemu.exe> <pasta do ensaio smoke ou deploy>");
                     return 2;
             }
@@ -44,7 +49,7 @@ internal static class Program
         }
     }
 
-    internal static void BuildSeedIso(string path, string guestCommand)
+    internal static void BuildSeedIso(string path, string guestCommand, bool includeFixtures)
     {
         const string unattended = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -70,6 +75,7 @@ internal static class Program
             if not defined LOG exit /b 3
             echo LAB:bootstrap> "%LOG%"
             set "MDLAB_TRACE=%LOG%"
+            set "MDLAB_SOURCE=%~1"
             "%~1\MasterDeploy.StorageLab.exe" guest > "%LOG%.ERR" 2>&1
             echo LAB:exit=%errorlevel%>> "%LOG%"
             """;
@@ -81,6 +87,12 @@ internal static class Program
         builder.AddFile("STARTLAB.CMD", System.Text.Encoding.ASCII.GetBytes(command.ReplaceLineEndings("\r\n") + "\r\n"));
         foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
             builder.AddFile(Path.GetFileName(file), file);
+        if (includeFixtures)
+        {
+            var folder = Path.GetDirectoryName(path)!;
+            builder.AddFile("FIRST.RAW", Path.Combine(folder, "FIRST.RAW"));
+            builder.AddFile("SECOND.RAW", Path.Combine(folder, "SECOND.RAW"));
+        }
         builder.Build(path);
     }
 }

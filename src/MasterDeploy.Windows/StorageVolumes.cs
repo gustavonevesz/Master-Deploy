@@ -3,20 +3,53 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using MasterDeploy.Domain;
 using Microsoft.Win32.SafeHandles;
 
 namespace MasterDeploy.Windows;
 
 public sealed record StoragePathEvidence(string Role, int[] Disks, string? Issue);
+public sealed record StorageInterfaceEvidence(int ExpectedDisk, int? ObservedDisk, string? Issue);
 
 public static class StorageVolumes
 {
     private const uint GetVolumeDiskExtents = 0x00560000;
+    private const uint GetDeviceNumber = 0x002D1080;
     private const uint ShareAll = 7;
     private const uint OpenExisting = 3;
     private const uint BackupSemantics = 0x02000000;
     private const uint VolumeNameGuid = 1;
     private const string VolumePrefix = @"\\?\Volume{";
+    private const string DiskInterfaceSuffix = "#{53f56307-b6bf-11d0-94f2-00a0c91efb8b}";
+
+    public static StorageInterfaceEvidence ObserveInterface(DiskSnapshot disk)
+    {
+        var path = disk.DevicePath;
+        if (path is null || !path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            !path.EndsWith(DiskInterfaceSuffix, StringComparison.OrdinalIgnoreCase) || path.AsSpan(4).Contains('\\'))
+            return new(disk.Number, null, "O inventário não trouxe uma interface PnP de disco válida.");
+
+        try
+        {
+            using var device = OpenMetadata(path, 0);
+            var info = new byte[12];
+            if (!DeviceIoControl(device, GetDeviceNumber, 0, 0, info, info.Length, out int used, 0))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            const uint diskDeviceType = 7;
+            if (used != info.Length || BinaryPrimitives.ReadUInt32LittleEndian(info) != diskDeviceType)
+                throw new IOException("A interface abriu um dispositivo de tipo incompatível.");
+
+            int number = BinaryPrimitives.ReadInt32LittleEndian(info.AsSpan(4));
+            if (number < 0)
+                throw new IOException("A interface retornou um número de disco inválido.");
+            return new(disk.Number, number,
+                number == disk.Number ? null : "A interface e o inventário apontam para discos diferentes.");
+        }
+        catch (Exception error) when (error is IOException or Win32Exception)
+        {
+            return new(disk.Number, null, error.Message);
+        }
+    }
 
     public static StoragePathEvidence Observe(string role, string? path)
     {

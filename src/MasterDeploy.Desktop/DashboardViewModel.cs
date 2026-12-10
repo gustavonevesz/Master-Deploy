@@ -192,10 +192,11 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     internal async Task WriteReportAsync(string path)
     {
         var iso = IsoImages.Selected;
+        var selectedDisk = SelectedDevice?.Disk;
         var windowsVersion = IsoImages.WindowsVersion;
         var mode = Mode;
         var firmware = Firmware;
-        var (history, protectedPaths) = await Task.Run(() =>
+        var (history, protectedPaths, targetInterface) = await Task.Run(() =>
         {
             var paths = new[]
             {
@@ -205,7 +206,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 StorageVolumes.Observe("Temporários", Path.GetTempPath()),
                 StorageVolumes.Observe("ISO selecionada", iso?.Entry.Path)
             };
-            return (journal.Read(int.MaxValue), paths);
+            var target = selectedDisk is null ? null : StorageVolumes.ObserveInterface(selectedDisk);
+            return (journal.Read(int.MaxValue), paths, target);
         }, lifetime.Token);
         var result = observation;
         var report = new
@@ -236,7 +238,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 disk.Partitions, Assessment = StoragePreflight.Assess(disk, result)
             }),
             PlugAndPlay = result?.PlugAndPlay,
-            SelectedDiskNumber = SelectedDevice?.Disk.Number,
+            SelectedDiskNumber = selectedDisk?.Number,
+            TargetInterface = targetInterface,
             Configuration = new
             {
                 Iso = iso?.Name, WindowsVersion = windowsVersion, Mode = mode, Firmware = firmware,

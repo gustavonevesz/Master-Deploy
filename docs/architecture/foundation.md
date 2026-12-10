@@ -51,4 +51,6 @@ Para validar o fluxo em menos tempo, o ensaio rápido usa a imagem WinPE da pró
 
 ## Contratos para operações físicas
 
+O relatório de diagnóstico resolve, em modo de leitura, os volumes do executável, dos dados locais, dos temporários e da ISO selecionada. Registra os discos físicos associados ou o motivo pelo qual o volume não foi identificado, sem exportar os caminhos completos. O resultado é diagnóstico da sessão. O auxiliar privilegiado precisará recolher evidência própria na fronteira de gravação.
+
 A fronteira futura terá UI sem elevação e processo auxiliar isolado, elevado pelo UAC somente para comandos definidos pela aplicação. O auxiliar autentica o par, valida sessão, vincula autorização descartável ao plano e mapeia caminhos críticos e volumes à topologia física corrente. O contrato deve levar identidade composta, revisão de evidências, identificadores de volume e a identidade da ISO. Erros, cancelamento e alterações de topologia invalidam a sessão. A proposta depende de prova de que cada ferramenta escreve no destino fixado mesmo sob substituição do disco durante a chamada. [Mapeamento de extensões de volume](https://learn.microsoft.com/windows/win32/api/winioctl/ni-winioctl-ioctl_volume_get_volume_disk_extents)

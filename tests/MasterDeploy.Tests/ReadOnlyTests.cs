@@ -95,6 +95,8 @@ public sealed class ReadOnlyTests
             Assert.Equal("Stale", root.GetProperty("LastPreflight").GetProperty("Validity").GetString());
             Assert.Equal("Protected", root.GetProperty("Disks")[0].GetProperty("Assessment").GetProperty("Safety").GetString());
             Assert.Equal("Windows 11.iso", root.GetProperty("Configuration").GetProperty("Iso").GetString());
+            Assert.Contains(root.GetProperty("ProtectedPaths").EnumerateArray(),
+                entry => entry.GetProperty("Role").GetString() == "ISO selecionada");
             Assert.Equal("Completed", root.GetProperty("SimulationHistory")[0].GetProperty("State").GetString());
         }
         finally { directory.Delete(recursive: true); }

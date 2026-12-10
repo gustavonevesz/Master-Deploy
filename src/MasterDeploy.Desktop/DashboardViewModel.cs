@@ -191,7 +191,22 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     internal async Task WriteReportAsync(string path)
     {
-        var history = await Task.Run(() => journal.Read(int.MaxValue), lifetime.Token);
+        var iso = IsoImages.Selected;
+        var windowsVersion = IsoImages.WindowsVersion;
+        var mode = Mode;
+        var firmware = Firmware;
+        var (history, protectedPaths) = await Task.Run(() =>
+        {
+            var paths = new[]
+            {
+                StorageVolumes.Observe("Aplicativo", Environment.ProcessPath),
+                StorageVolumes.Observe("Dados da aplicação", Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy")),
+                StorageVolumes.Observe("Temporários", Path.GetTempPath()),
+                StorageVolumes.Observe("ISO selecionada", iso?.Entry.Path)
+            };
+            return (journal.Read(int.MaxValue), paths);
+        }, lifetime.Token);
         var result = observation;
         var report = new
         {
@@ -211,6 +226,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 : null,
             StorageChanges = storageSession.Changes,
             CriticalDisks = result?.CriticalDisks,
+            ProtectedPaths = protectedPaths,
             Findings = result is null ? [] : HardwareDiagnostics.Analyze(result),
             InventoryWarnings = result?.Warnings,
             Disks = result?.Disks.Select(disk => new
@@ -223,8 +239,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             SelectedDiskNumber = SelectedDevice?.Disk.Number,
             Configuration = new
             {
-                Iso = IsoImages.Selected?.Name, IsoImages.WindowsVersion, Mode, Firmware,
-                IsoImages.Selected?.InspectionCurrent, IsoImages.Selected?.Entry.LastInspection
+                Iso = iso?.Name, WindowsVersion = windowsVersion, Mode = mode, Firmware = firmware,
+                InspectionCurrent = iso?.InspectionCurrent, LastInspection = iso?.Entry.LastInspection
             },
             LastSimulationStatus = SimulationStatus,
             SimulationHistory = history

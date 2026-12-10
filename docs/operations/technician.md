@@ -1,18 +1,16 @@
 # Manual inicial do técnico
 
-## Dispositivos e diagnóstico
+## Preparar SSD
 
-Abra **Dispositivos e diagnóstico**. A listagem é consultada ao iniciar e a cada 12 segundos enquanto a aba está selecionada. Para conferir uma mudança imediatamente, use **Atualizar inventário**. Selecione um disco e confira partições, estado e saúde. Use **Pré-verificar disco** para colher um novo inventário e comparar a identidade do disco selecionado. O diagnóstico protege discos em barramentos internos e usa as marcações do Windows de boot, sistema e as unidades indicadas para Windows ativo e paginação. Exporte o relatório JSON após uma consulta, inclusive quando houver falha. O relatório registra horários, resultado e motivos da última pré-verificação, evidências críticas e falhas de leitura. O JSON de esquema 2 identifica a validade da pré-verificação e inclui até 40 eventos recentes da sessão. Mudanças observadas, notificações do Windows e falhas de inventário exigem nova pré-verificação. Se o SSD voltar, selecione-o e faça uma nova consulta. O modo permanece somente leitura. Os dados ficam onde o técnico escolheu salvá-los.
+Na tela principal, conecte um SSD externo por USB. O Master Deploy seleciona automaticamente o único dispositivo elegível quando a seleção está vazia. Use **Atualizar** para consultar o inventário imediatamente. A detecção física é somente leitura.
 
-## ISO
+Escolha **Windows 10.iso**, **Windows 11.iso** ou importe outra ISO. Os dois arquivos padrão são cadastrados automaticamente quando encontrados em Documentos. Para um arquivo com outro nome, indique o perfil Windows 10 ou 11 usado na simulação. Escolha **UEFI** ou **Legacy**. O perfil Windows 11 exige UEFI. **Criar em simulação** repete a pré-verificação e roda o plano em um disco sintético. A gravação física continua bloqueada.
 
-Em **Biblioteca ISO**, o Master Deploy cadastra automaticamente `Windows 10.iso` e `Windows 11.iso` quando encontra esses arquivos em Documentos. Use **Importar ISO…** para cadastrar outra imagem local. A biblioteca guarda o caminho e os resultados da última inspeção em `%LOCALAPPDATA%\MasterDeploy\iso-library.sqlite`. Os arquivos originais continuam em seus locais.
+Em **Opções avançadas**, é possível trocar a modalidade, injetar falha, verificar a estrutura básica da ISO e comparar o SHA-256 com uma referência. O catálogo preserva o caminho e a última inspeção em `%LOCALAPPDATA%\MasterDeploy\iso-library.sqlite`. O perfil de simulação usa estimativas fixas dos layouts. A leitura das edições da ISO e a validação de inicialização são estágios próprios.
 
-Selecione uma linha e use **Verificar imagem** para ler a estrutura básica de instalação e calcular o SHA-256. Informe uma referência oficial para comparar o resultado. O relatório mostra o sistema de arquivos reconhecido e os cabeçalhos de instalação encontrados. A inspeção de edições e a validação de inicialização são etapas futuras.
+## Relatório
 
-## Simulação
-
-Abra **Preparar em simulação**. Capture o inventário enquanto o SSD virtual está desconectado. Conecte o SSD virtual, escolha imagem, modalidade e firmware e clique em **Gerar plano**. Confira modelo, capacidade, partições, procedimento e código. Digite o código e execute. Para ensaiar falha, selecione **Injetar falha ao formatar**. É possível desconectar o dispositivo virtual durante uma simulação para testar a interrupção por mudança do alvo. O **Histórico simulado** mostra as etapas registradas e o estado resultante.
+Use **Baixar relatório JSON** para salvar um arquivo com inventário, partições, estado da última pré-verificação, ocorrências, falhas, opção de ISO e histórico simulado. O esquema 3 inclui os eventos recentes do armazenamento e todo o histórico simulado local. Em **Diagnóstico e histórico**, consulte o resumo ou faça uma pré-verificação manual. Revise os dados do dispositivo antes de compartilhar o arquivo.
 
 ## Distribuição de desenvolvimento
 

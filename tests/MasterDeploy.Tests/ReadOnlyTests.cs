@@ -1,10 +1,12 @@
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows.Controls;
 using System.Windows.Media;
 using MasterDeploy.Application;
 using MasterDeploy.Desktop;
+using MasterDeploy.Domain;
 using MasterDeploy.Infrastructure;
 using MasterDeploy.Windows;
 
@@ -46,7 +48,60 @@ public sealed class ReadOnlyTests
     }
 
     [Fact]
-    public void WindowLoadsDarkThemeAndDisablesConfirmationWithoutPlan()
+    public async Task SingleScreenRechecksTheSsdAndExportsTheEntireSession()
+    {
+        var directory = Directory.CreateTempSubdirectory("masterdeploy-dashboard-");
+        try
+        {
+            var system = DashboardViewModel.InternalDisk;
+            var ssd = new DiskSnapshot(2, "Externo", 128L << 30, "USB", "test-target", "test-serial",
+                "test-path", false, false, false, false, false, "Healthy", "Online", "GPT", []);
+            var attached = new StorageObservation([system, ssd], [], [], new(0, [], []));
+            var observation = attached;
+            var inventory = new SimulatedInventory([system]);
+            var journal = new LocalJournal(Path.Combine(directory.FullName, "history.sqlite"));
+            var library = new IsoLibrary(Path.Combine(directory.FullName, "iso-library.sqlite"));
+            var dashboard = new DashboardViewModel(inventory, new SimulationEngine(inventory, journal), journal,
+                _ => Task.FromResult(observation), library);
+            var imagePath = Path.Combine(directory.FullName, "Windows 11.iso");
+            await File.WriteAllBytesAsync(imagePath, [1]);
+            dashboard.IsoImages.Selected = IsoLibraryRow.Read(new(imagePath, null));
+
+            await dashboard.RefreshAsync();
+            Assert.Equal(ssd, dashboard.SelectedDevice?.Disk);
+            dashboard.Firmware = "Legacy";
+            Assert.False(dashboard.Run.CanExecute(null));
+            dashboard.Firmware = "UEFI";
+            Assert.True(dashboard.Run.CanExecute(null));
+            observation = attached with { Disks = [system, ssd with { Serial = "replacement" }] };
+            await dashboard.RunAsync();
+            Assert.Empty(journal.Read(20));
+            Assert.Contains("não pôde ser confirmado", dashboard.SimulationStatus);
+
+            observation = attached;
+            await dashboard.RefreshAsync();
+            await dashboard.RunAsync();
+            Assert.Equal(OperationState.Completed, journal.Read(20)[0].State);
+            Assert.DoesNotContain(inventory.Read().Disks, disk => disk.Serial == ssd.Serial);
+            dashboard.OnDiskNotification(arrival: false);
+            observation = attached with { Disks = [system] };
+            await dashboard.RefreshAsync();
+
+            var file = Path.Combine(directory.FullName, "report.json");
+            await dashboard.WriteReportAsync(file);
+            using var report = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+            var root = report.RootElement;
+            Assert.Equal(3, root.GetProperty("SchemaVersion").GetInt32());
+            Assert.Equal("Stale", root.GetProperty("LastPreflight").GetProperty("Validity").GetString());
+            Assert.Equal("Protected", root.GetProperty("Disks")[0].GetProperty("Assessment").GetProperty("Safety").GetString());
+            Assert.Equal("Windows 11.iso", root.GetProperty("Configuration").GetProperty("Iso").GetString());
+            Assert.Equal("Completed", root.GetProperty("SimulationHistory")[0].GetProperty("State").GetString());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void WindowLoadsSingleDarkWorkspaceAndDisablesCreationWithoutDevice()
     {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>
@@ -66,10 +121,11 @@ public sealed class ReadOnlyTests
                 Assert.Same(window.FindResource("DefaultDataGridStyle"), inventoryGrid.Style.BasedOn);
                 var refreshButton = Assert.IsType<Button>(window.FindName("RefreshInventoryButton"));
                 Assert.Same(window.FindResource("DefaultButtonStyle"), refreshButton.Style.BasedOn);
-                var tabs = Assert.IsType<TabControl>(window.FindName("WorkspaceTabs"));
-                Assert.Equal(4, tabs.Items.Count);
-                Assert.Equal("Biblioteca ISO", Assert.IsType<TabItem>(tabs.Items[1]).Header);
-                Assert.Equal("Preparar em simulação", Assert.IsType<TabItem>(tabs.Items[2]).Header);
+                Assert.IsType<ComboBox>(window.FindName("DevicePicker"));
+                Assert.IsType<ComboBox>(window.FindName("IsoPicker"));
+                Assert.IsType<ComboBox>(window.FindName("FirmwarePicker"));
+                Assert.IsType<Button>(window.FindName("ExportReportButton"));
+                Assert.False(Assert.IsType<Expander>(window.FindName("ReportDetails")).IsExpanded);
                 Assert.False(viewModel.Run.CanExecute(null));
                 window.Close();
             }

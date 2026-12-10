@@ -44,8 +44,32 @@ public sealed class IsoLibraryViewModel : INotifyPropertyChanged
             Changed();
             Changed(nameof(SelectedPath));
             Changed(nameof(Result));
+            Changed(nameof(WindowsVersion));
+            Changed(nameof(RequiresWindowsProfile));
+            Changed(nameof(FirmwareHint));
         }
     }
+
+    public int[] WindowsProfiles { get; } = [10, 11];
+    private int importedProfile = 11;
+    private int? NamedVersion => Selected?.Name.ToUpperInvariant() switch
+    {
+        "WINDOWS 10.ISO" => 10,
+        "WINDOWS 11.ISO" => 11,
+        _ => null
+    };
+    public bool RequiresWindowsProfile => Selected is not null && NamedVersion is null;
+    public int WindowsVersion
+    {
+        get => NamedVersion ?? importedProfile;
+        set
+        {
+            importedProfile = value;
+            Changed();
+            Changed(nameof(FirmwareHint));
+        }
+    }
+    public string FirmwareHint => WindowsVersion == 11 ? "O perfil do Windows 11 usa UEFI." : "";
 
     public string SelectedPath => Selected?.Entry.Path ?? "Selecione uma imagem na biblioteca.";
     public string ExpectedHash

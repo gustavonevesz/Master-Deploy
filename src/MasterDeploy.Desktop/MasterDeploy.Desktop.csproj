@@ -6,11 +6,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>MasterDeploy.ico</ApplicationIcon>
     <Product>Master Deploy</Product>
-    <Version>0.1.7</Version>
+    <Version>0.1.8</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MasterDeploy.Infrastructure/MasterDeploy.Infrastructure.csproj" />
     <ProjectReference Include="../MasterDeploy.Windows/MasterDeploy.Windows.csproj" />
     <Resource Include="MasterDeploy.ico" />
+    <InternalsVisibleTo Include="MasterDeploy.Tests" />
   </ItemGroup>
 </Project>

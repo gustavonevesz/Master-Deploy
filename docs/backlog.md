@@ -10,7 +10,7 @@
 | 5 · Planejamento | Dois modos sintéticos, confirmação, histórico, falha, cancelamento e recuperação | Modelos validados de setor/firmware, máquina de estados do processo físico e vínculo comprovado com executor |
 | 6 · Instalação direta | Plano e sequência simulados | DISM, BCDBoot, Bootsect e WinRE com verificação de inicialização após instalação no equipamento de destino |
 | 7 · Mídia | Plano e sequência simulados. O plano indica cenário de split WIM | Cópia, divisão e verificação da integridade dos arquivos, boot em UEFI/Legacy conforme firmware |
-| 8 · Interface | Inventário, diagnóstico, ISO, assistente e histórico | Dashboard consolidado, configurações, acessibilidade e validação com técnicos |
+| 8 · Interface | Tela única de preparação, opções avançadas e relatório consolidado | Configurações, acessibilidade e validação com técnicos |
 | 9 · Homologação | Matriz inicial, roteiro de publicação e laboratório QEMU para gravação de marcador em discos descartáveis | Revisão, desempenho, cobertura completa, teste em laboratório autorizado e distribuição assinada |
 
 O marco físico exige aprovação dos controles de armazenamento e evidência de que números e letras reutilizados não redirecionam comandos. Layouts simulados são insumos para homologação. O marco de produção requer o aceite humano documentado dos fluxos reais.

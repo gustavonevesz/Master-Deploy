@@ -1,11 +1,11 @@
 # Master Deploy
 
-Aplicação desktop local para a equipe de TI da Master Health. A versão 0.1.7 usa o tema escuro Fluent do WPF e reúne inventário e diagnóstico de armazenamento em modo de leitura, verificação SHA-256 e preparação de dispositivos em simulação.
+Aplicação desktop local para a equipe de TI da Master Health. A versão 0.1.8 reúne a seleção de SSD, ISO e modo de inicialização em uma tela com o tema escuro Fluent do WPF.
 
 | Recurso | Estado |
 | --- | --- |
-| Dispositivos | Consulta de discos, partições e PnP com atualização manual e consulta periódica na aba correspondente |
-| Diagnóstico | Fatos e hipóteses separados no relatório JSON. Cobertura inicial de USB/UAS, códigos PnP e estado de discos |
+| Dispositivos | Detecção automática de SSD USB, inventário de discos e atualização manual |
+| Diagnóstico | Relatório JSON único com inventário, pré-verificação, ocorrências e histórico simulado |
 | ISO | Biblioteca local, importação por caminho, verificação da estrutura básica e comparação SHA-256. Montagem e leitura de edições estão pendentes |
 | Preparação | Identificação assistida, plano, confirmação e execução de duas modalidades em simulação |
 | Histórico | Eventos persistidos em SQLite, com identificação de simulação interrompida após reiniciar |

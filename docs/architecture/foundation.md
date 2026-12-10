@@ -23,6 +23,8 @@ O motor emite um plano imutável com identidade composta, revisão, partições,
 
 Fluxo de simulação: capturar inventário → conectar destino → observar estabilidade → validar plano → confirmar código → persistir a autorização → revalidar cada etapa → verificar resultado → registrar conclusão, falha ou recuperação. Uma sessão interrompida é marcada ao reabrir. Cada nova execução exige plano e confirmação novos.
 
+O botão **Criar em simulação** confirma a intenção de executar o ensaio escolhido. A UI repete o diagnóstico somente leitura do SSD e usa sua capacidade para criar um destino sintético com identidade própria. Ela gera um plano novo e usa seu código internamente para iniciar a simulação. O relatório JSON de esquema 3 conserva os campos de diagnóstico na raiz e adiciona as opções selecionadas e os eventos persistidos do histórico simulado.
+
 ## ADR 003 · Auditoria local
 
 O SQLite armazena eventos de simulação com identificador, data UTC, estado, etapa e detalhe. Os valores usam parâmetros SQL. A migração inicial e seu número de versão são gravados na mesma transação. Para cada etapa, a gravação de auditoria precede o efeito simulado. A aplicação usa um arquivo bloqueado por perfil para serializar inicialização e recuperação do histórico. Cada operação tem um estado derivável do evento mais recente. O banco serve como histórico. A identidade do alvo deriva do inventário corrente.

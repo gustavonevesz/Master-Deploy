@@ -25,7 +25,7 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         refreshTimer.Tick += async (_, _) =>
         {
-            if (WorkspaceTabs.SelectedIndex == 0)
+            if (!viewModel.IsSimulating)
                 await viewModel.RefreshAsync();
         };
         notificationRefresh.Tick += async (_, _) =>

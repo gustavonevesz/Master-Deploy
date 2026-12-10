@@ -6,9 +6,10 @@ using DiscUtils.Fat;
 
 namespace MasterDeploy.StorageLab;
 
-internal static class LabHost
+internal static partial class LabHost
 {
-    internal static async Task RunAsync(string emulator, string iso, string artifacts)
+    internal static async Task RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
+        bool swapDuringApply = false, bool useWinPeImage = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         iso = RequireLocalFile(iso, ".iso");
@@ -16,15 +17,21 @@ internal static class LabHost
             $"run-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}")).FullName;
         string PathInRun(string name) => Path.Combine(run, name);
 
-        string protectedDisk = PathInRun("protected.raw"), targetDisk = PathInRun("target.raw"), spareDisk = PathInRun("spare.raw");
+        bool deploying = imageIndex.HasValue;
+        var targetName = deploying ? "target.qcow2" : "target.raw";
+        string protectedDisk = PathInRun("protected.raw"), targetDisk = PathInRun(targetName), spareDisk = PathInRun("spare.raw");
         CreateDisk(protectedDisk, 1);
-        CreateDisk(targetDisk, 2);
+        if (deploying)
+            await CreateDeployDiskAsync(emulator, targetDisk);
+        else
+            CreateDisk(targetDisk, 2);
         CreateDisk(spareDisk, 3);
         var diskFiles = new[] { protectedDisk, targetDisk, spareDisk };
         var before = diskFiles.Select(Hash).ToArray();
-        var expected = before.ToArray();
-        expected[1] = ExpectedTargetHash(targetDisk);
-        Program.BuildSeedIso(PathInRun("lab-control.iso"));
+        string?[] expected = [.. before];
+        expected[1] = deploying ? null : ExpectedTargetHash(targetDisk);
+        var guestCommand = useWinPeImage ? "guest-smoke" : deploying ? $"guest-deploy {imageIndex}" : "guest";
+        Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand);
         var traceDisk = PathInRun("trace.raw");
         CreateTraceDisk(traceDisk);
 
@@ -33,10 +40,10 @@ internal static class LabHost
             FileName = emulator, WorkingDirectory = run, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        string Media(string file, string id, bool readOnly) =>
-            $"if=none,format=raw,id={id},file={file.Replace(",", ",,")},readonly={(readOnly ? "on" : "off")}";
-        foreach (var argument in new[]
-        {
+        string Media(string file, string id, bool readOnly, string format = "raw") =>
+            $"if=none,format={format},id={id},file={file.Replace(",", ",,")},readonly={(readOnly ? "on" : "off")}";
+        string[] arguments =
+        [
             "-name", "Master Deploy Storage Lab", "-machine", "pc", "-accel", "tcg,thread=multi", "-m", "3072",
             "-smp", "2", "-no-reboot", "-nic", "none", "-nodefaults", "-display", "none",
             "-device", "VGA", "-monitor", "none", "-qmp", "stdio", "-serial", "none",
@@ -45,16 +52,15 @@ internal static class LabHost
             "-drive", Media("lab-control.iso", "control", true), "-device", "ide-cd,bus=ide.1,unit=1,drive=control",
             "-drive", Media("protected.raw", "protected", false),
             "-device", $"ide-hd,bus=ide.0,unit=0,drive=protected,serial={LabGuest.ProtectedSerial}",
-            "-drive", Media("target.raw", "target", false),
+            "-drive", Media(targetName, "target", false, deploying ? "qcow2" : "raw"),
             "-drive", Media("spare.raw", "spare", false),
             "-device", "qemu-xhci,id=labusb",
             "-blockdev", "driver=raw,node-name=trace,file.driver=file,file.filename=trace.raw,file.locking=off",
             "-device", "usb-storage,bus=labusb.0,port=2,drive=trace,id=trace-usb,serial=MDLAB-TRACE,removable=on",
             "-device", $"usb-storage,bus=labusb.0,port=1,drive=target,id=original,serial={LabGuest.TargetSerial}"
-        })
-        {
+        ];
+        foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
-        }
 
         Console.WriteLine($"Arquivos do laboratório: {run}");
         var began = DateTimeOffset.Now;
@@ -66,18 +72,28 @@ internal static class LabHost
         try
         {
             await monitor.ConnectAsync();
-            await WaitForGuestAsync(process, traceDisk, "LAB:swap-requested", TimeSpan.FromMinutes(5), async () =>
-                await monitor.ExecuteAsync("screendump", new { filename = "boot-status.ppm" }));
-            swapRequested = true;
-            Console.WriteLine("O alvo de laboratório foi gravado. Trocando a unidade USB dentro da VM.");
-            await monitor.ExecuteAsync("device_del", new { id = "original" });
-            await monitor.WaitForEventAsync("DEVICE_DELETED", "original");
-            await monitor.ExecuteAsync("device_add", new
+            Task CaptureStatus() => monitor.ExecuteAsync("screendump", new { filename = "boot-status.ppm" });
+            if (deploying)
             {
-                driver = "usb-storage", bus = "labusb.0", port = "1", drive = "spare",
-                id = "replacement", serial = LabGuest.SpareSerial
-            });
-            await WaitForGuestAsync(process, traceDisk, "LAB:pass", TimeSpan.FromSeconds(70));
+                await WaitForGuestAsync(process, traceDisk, "DEPLOY:apply-start", TimeSpan.FromMinutes(12), CaptureStatus);
+                Console.WriteLine("O DISM iniciou a aplicação da imagem na VM.");
+            }
+            if (!deploying || swapDuringApply)
+            {
+                if (!deploying)
+                    await WaitForGuestAsync(process, traceDisk, "LAB:swap-requested", TimeSpan.FromMinutes(8), CaptureStatus);
+                else
+                    await Task.Delay(TimeSpan.FromSeconds(12));
+                if (ReadGuestLog(traceDisk).Contains("DEPLOY:apply-exit", StringComparison.Ordinal))
+                    throw new IOException("O DISM encerrou antes da troca planejada.");
+                swapRequested = true;
+                Console.WriteLine("Trocando a unidade USB dentro da VM.");
+                await SwapUsbAsync(monitor);
+            }
+            var completion = !deploying ? "LAB:pass" : swapDuringApply ? "DEPLOY:swap-stopped" : "DEPLOY:prepared";
+            var completionTimeout = useWinPeImage ? TimeSpan.FromMinutes(20)
+                : deploying && !swapDuringApply ? TimeSpan.FromHours(2) : TimeSpan.FromMinutes(2);
+            await WaitForGuestAsync(process, traceDisk, completion, completionTimeout, CaptureStatus);
             guestPassed = true;
         }
         catch (Exception error)
@@ -115,22 +131,44 @@ internal static class LabHost
         var reportDisks = diskFiles.Select((file, index) => new
         {
             File = Path.GetFileName(file), BeforeSha256 = before[index], AfterSha256 = after[index],
-            ExpectedSha256 = expected[index], MatchesExpectation = after[index] == expected[index]
+            ExpectedSha256 = expected[index], MatchesExpectation = expected[index] is null
+                ? after[index] != before[index] : after[index] == expected[index]
         }).ToArray();
-        bool success = guestPassed && reportDisks.All(disk => disk.MatchesExpectation) &&
-            new[] { "LAB:system-blocked", "LAB:target-write-ok", "LAB:held-handle-blocked", "LAB:replacement-blocked" }
-                .All(token => guestLog.Contains(token, StringComparison.Ordinal));
+        bool success = guestPassed && process.ExitCode == 0 && reportDisks.All(disk => disk.MatchesExpectation) &&
+            (!useWinPeImage || guestLog.Contains("DEPLOY:target-path-exit 0", StringComparison.Ordinal)) &&
+            Evidence(deploying, swapDuringApply).All(token => guestLog.Contains(token, StringComparison.Ordinal));
         var report = new
         {
-            StartedAt = began, FinishedAt = DateTimeOffset.Now, Mode = "QEMU WinPE com imagens RAW descartáveis",
+            StartedAt = began, FinishedAt = DateTimeOffset.Now,
+            Mode = useWinPeImage ? "smoke"
+                : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
+            ImageIndex = imageIndex, IsoSha256 = deploying ? Hash(iso) : null,
             SwapRequested = swapRequested, GuestPassed = guestPassed, Success = success, Failure = failure,
-            EmulatorError = errors, GuestLog = guestLog, Disks = reportDisks
+            EmulatorExitCode = process.ExitCode, EmulatorError = errors, GuestLog = guestLog, Disks = reportDisks
         };
         var reportPath = PathInRun("relatorio.json");
         await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"Relatório: {reportPath}");
         if (!success)
             throw new InvalidOperationException(failure ?? "O relatório da VM não contém todas as evidências exigidas.");
+    }
+
+    private static string[] Evidence(bool deploying, bool swapping) =>
+        !deploying ? ["LAB:system-blocked", "LAB:target-write-ok", "LAB:held-handle-blocked", "LAB:replacement-blocked"]
+        : swapping ? ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-start", "DEPLOY:target-lost",
+            "LAB:replacement-blocked", "DEPLOY:swap-stopped"]
+        : ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-exit 0", "DEPLOY:bcdboot-exit 0",
+            "DEPLOY:bootsect-exit 0", "DEPLOY:bcd-exit 0", "DEPLOY:prepared"];
+
+    private static async Task SwapUsbAsync(Qmp monitor)
+    {
+        await monitor.ExecuteAsync("device_del", new { id = "original" });
+        await monitor.WaitForEventAsync("DEVICE_DELETED", "original");
+        await monitor.ExecuteAsync("device_add", new
+        {
+            driver = "usb-storage", bus = "labusb.0", port = "1", drive = "spare",
+            id = "replacement", serial = LabGuest.SpareSerial
+        });
     }
 
     private static string RequireLocalFile(string value, string expected)
@@ -207,7 +245,13 @@ internal static class LabHost
             if (log.Contains(token, StringComparison.Ordinal))
                 return;
             if (log.Contains("LAB:exit=", StringComparison.Ordinal))
-                throw new InvalidOperationException($"O processo na VM encerrou antes de {token}.");
+            {
+                const string errorPrefix = "LAB:error ";
+                var failure = log.Split('\n').LastOrDefault(line => line.StartsWith(errorPrefix, StringComparison.Ordinal));
+                throw new InvalidOperationException(failure is null
+                    ? $"O processo na VM encerrou antes de {token}."
+                    : failure[errorPrefix.Length..].TrimEnd());
+            }
             if (captureStatus is not null && timer.Elapsed >= nextCapture)
             {
                 await captureStatus();
@@ -215,7 +259,9 @@ internal static class LabHost
             }
             await Task.Delay(750);
         }
-        throw new TimeoutException($"Tempo limite ou encerramento da VM aguardando {token}.");
+        if (process.HasExited)
+            throw new IOException($"A VM encerrou com código {process.ExitCode} enquanto aguardava {token}.");
+        throw new TimeoutException($"Tempo limite da VM aguardando {token}.");
     }
 
     private sealed class Qmp(Process process) : IDisposable

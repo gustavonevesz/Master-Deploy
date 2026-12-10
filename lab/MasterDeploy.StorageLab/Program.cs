@@ -15,8 +15,24 @@ internal static class Program
                     return 0;
                 case ["guest"]:
                     return LabGuest.Run();
+                case ["deploy" or "deploy-swap", var qemu, var windowsIso, var artifacts, var index]
+                    when int.TryParse(index, out var imageIndex) && imageIndex > 0:
+                    LabHost.RunAsync(qemu, windowsIso, artifacts, imageIndex, args[0] == "deploy-swap")
+                        .GetAwaiter().GetResult();
+                    return 0;
+                case ["guest-deploy", var index] when int.TryParse(index, out var imageIndex) && imageIndex > 0:
+                    return LabGuest.Deploy(imageIndex);
+                case ["smoke", var qemu, var windowsIso, var artifacts]:
+                    LabHost.RunAsync(qemu, windowsIso, artifacts, 1, useWinPeImage: true).GetAwaiter().GetResult();
+                    return 0;
+                case ["guest-smoke"]:
+                    return LabGuest.Deploy(1, useWinPeImage: true);
+                case ["boot", var qemu, var run]:
+                    LabHost.BootAsync(qemu, run).GetAwaiter().GetResult();
+                    return 0;
                 default:
-                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run <qemu-system-x86_64.exe> <Windows 10.iso> <artifacts>");
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run|smoke|deploy|deploy-swap <qemu.exe> <Windows.iso> <artifacts> [índice]");
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab boot <qemu.exe> <pasta do ensaio smoke ou deploy>");
                     return 2;
             }
         }
@@ -28,7 +44,7 @@ internal static class Program
         }
     }
 
-    internal static void BuildSeedIso(string path)
+    internal static void BuildSeedIso(string path, string guestCommand)
     {
         const string unattended = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -61,7 +77,8 @@ internal static class Program
         var builder = new CDBuilder { UseJoliet = true, VolumeIdentifier = "MASTERDEPLOY_LAB" };
         builder.AddFile("MDLAB.TAG", "Master Deploy QEMU laboratory"u8.ToArray());
         builder.AddFile("AUTOUNATTEND.XML", System.Text.Encoding.UTF8.GetBytes(unattended));
-        builder.AddFile("STARTLAB.CMD", System.Text.Encoding.ASCII.GetBytes(launcher.ReplaceLineEndings("\r\n") + "\r\n"));
+        var command = launcher.Replace(" guest >", $" {guestCommand} >");
+        builder.AddFile("STARTLAB.CMD", System.Text.Encoding.ASCII.GetBytes(command.ReplaceLineEndings("\r\n") + "\r\n"));
         foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
             builder.AddFile(Path.GetFileName(file), file);
         builder.Build(path);

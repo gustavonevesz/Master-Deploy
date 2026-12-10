@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace MasterDeploy.StorageLab;
 
-internal static class LabGuest
+internal static partial class LabGuest
 {
     internal const string Manufacturer = "MasterDeploy-QEMU";
     internal const string Product = "MasterDeploy-StorageLab";
@@ -27,15 +27,7 @@ internal static class LabGuest
 
     internal static int Run()
     {
-        AssertGuest();
-        trace = Environment.GetEnvironmentVariable("MDLAB_TRACE");
-        if (trace is null || Path.GetFileName(trace) != "GUEST.LOG" ||
-            !File.Exists(Path.Combine(Path.GetPathRoot(trace)!, "TRACE.TAG")))
-        {
-            trace = null;
-            throw new InvalidOperationException("Mídia de relatório do laboratório indisponível.");
-        }
-        WriteLog("LAB:guest-started");
+        StartGuest();
 
         var system = Find(ProtectedSerial, TimeSpan.FromSeconds(30));
         var target = Find(TargetSerial, TimeSpan.FromSeconds(30));
@@ -52,6 +44,19 @@ internal static class LabGuest
         WriteLog($"LAB:replacement-seen disk={spare.Number}");
         WriteLog("LAB:pass");
         return 0;
+    }
+
+    private static void StartGuest()
+    {
+        AssertGuest();
+        trace = Environment.GetEnvironmentVariable("MDLAB_TRACE");
+        if (trace is null || Path.GetFileName(trace) != "GUEST.LOG" ||
+            !File.Exists(Path.Combine(Path.GetPathRoot(trace)!, "TRACE.TAG")))
+        {
+            trace = null;
+            throw new InvalidOperationException("Mídia de relatório do laboratório indisponível.");
+        }
+        WriteLog("LAB:guest-started");
     }
 
     internal static void TryLogFailure(string message)
@@ -145,9 +150,9 @@ internal static class LabGuest
         }
     }
 
-    private static void RequireTarget(DiskIdentity expected)
+    private static void RequireTarget(DiskIdentity expected, long bytes = DiskBytes)
     {
-        if (expected.Serial != TargetSerial || expected.Bus != UsbBus || expected.Bytes != DiskBytes)
+        if (expected.Serial != TargetSerial || expected.Bus != UsbBus || expected.Bytes != bytes)
             throw new InvalidOperationException("O disco está fora do destino descartável permitido.");
     }
 

@@ -25,4 +25,24 @@ A execução pode levar alguns minutos com emulação por software. Ela usa uma 
 - A VM remove a interface USB do alvo inicial e apresenta o substituto. O handle anterior e a tentativa de abrir o substituto com a identidade anterior são rejeitados.
 - O substituto conserva seu SHA-256 original.
 
-O relatório registra falhas de boot, de consulta de identidade e de execução. O disco protegido representa o cenário de seleção incorreta. A validação das partições de um Windows instalado, das ferramentas DISM e BCDBoot, de desligamento por remoção USB física e de todas as etapas de instalação exige ensaios adicionais.
+O relatório registra falhas de boot, de consulta de identidade e de execução. O disco protegido representa o cenário de seleção incorreta.
+
+## Instalar a imagem e conferir o boot na VM
+
+O ensaio rápido `smoke` aplica o WinPE x64 do índice 1 de `sources/boot.wim` da ISO. Ele usa o mesmo particionamento, as verificações de destino e as ferramentas de boot do ensaio completo. O DISM também configura o caminho de inicialização da imagem WinPE para `X:\`. Depois de `boot`, a evidência esperada é o prompt do WinPE iniciado pelo disco virtual. [Instalação do WinPE em disco](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/winpe-install-on-a-hard-drive--flat-boot-or-non-ram) · [Configuração da raiz do WinPE com DISM](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-windows-pe-servicing-command-line-options?view=windows-11)
+
+Os ensaios `deploy` e `deploy-swap` criam um alvo QCOW2 descartável de 48 GiB. O WinPE lê os metadados do índice indicado na ISO montada somente para leitura, prepara duas partições NTFS em MBR e usa DISM, BCDBoot e Bootsect para a instalação em modo BIOS. As partições precisam apontar para o mesmo disco de laboratório. O ensaio de troca substitui a unidade virtual enquanto o DISM está ativo e verifica que a aplicação é interrompida. O relatório inclui o índice, o SHA-256 da ISO, as etapas, os códigos de saída e os hashes dos discos. A saída das ferramentas fica em `guest-stderr.log`. [Fluxo de aplicação de imagem do Windows](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/capture-and-apply-windows-using-a-single-wim?view=windows-11)
+
+```powershell
+$runner = '.\artifacts\vm-lab\runner\MasterDeploy.StorageLab.exe'
+& $runner smoke $qemu $iso $artifacts
+& $runner boot $qemu 'C:\caminho\para\a\pasta\do\ensaio-smoke'
+$index = 4 # Windows 10 Pro na ISO usada no ensaio. Confirme o índice na sua mídia.
+& $runner deploy $qemu $iso $artifacts $index
+& $runner deploy-swap $qemu $iso $artifacts $index
+& $runner boot $qemu 'C:\caminho\para\a\pasta\do\ensaio-deploy'
+```
+
+O modo `boot` carrega apenas o QCOW2 preparado e preserva o arquivo original com um snapshot temporário. Ele grava capturas em uma subpasta `boot-*` por até 15 minutos. No ensaio completo, confirme a tela de configuração inicial do Windows em uma captura. Crie um arquivo vazio chamado `stop` na subpasta para encerrar a captura antes do limite. Em emulação por software, a aplicação da imagem completa pode levar mais de uma hora.
+
+O cenário depende do isolamento da VM e de um substituto sem partições. A perda da identidade ou do vínculo dos volumes encerra o DISM e impede a etapa de boot. Windows 11, UEFI/GPT, recuperação e dispositivos físicos requerem ensaios próprios.

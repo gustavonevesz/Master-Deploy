@@ -5,7 +5,7 @@ namespace MasterDeploy.Windows;
 public static class TargetProtection
 {
     public static IReadOnlyList<string> FindIssues(DiskSnapshot selected, StorageObservation? inventory,
-        StorageInterfaceEvidence? device, IReadOnlyList<StoragePathEvidence> paths)
+        StorageInterfaceEvidence? device, IReadOnlyList<StoragePathEvidence> paths, TargetVolumeObservation? volumes)
     {
         var issues = new List<string>();
         if (inventory is null)
@@ -36,6 +36,20 @@ public static class TargetProtection
                 issues.Add($"{path.Role}: volume protegido indisponível ou inconclusivo.");
             else if (path.Disks.Contains(selected.Number))
                 issues.Add($"{path.Role}: este volume está no SSD selecionado.");
+        }
+
+        if (volumes is null || volumes.Issue is not null)
+            issues.Add(volumes?.Issue ?? "Os volumes do SSD selecionado não foram consultados.");
+        else
+        {
+            var expected = selected.Partitions.Select(partition => partition.Number).Order();
+            if (!expected.SequenceEqual(volumes.Volumes.Select(volume => volume.PartitionNumber).Order()))
+                issues.Add("A consulta não confirmou a lista de volumes do SSD selecionado.");
+            foreach (var volume in volumes.Volumes)
+            {
+                if (volume.Issue is not null || volume.Disks.Length != 1 || volume.Disks[0] != selected.Number)
+                    issues.Add($"Partição {volume.PartitionNumber}: {volume.Issue ?? "o volume não corresponde ao SSD selecionado."}");
+            }
         }
         return issues.AsReadOnly();
     }

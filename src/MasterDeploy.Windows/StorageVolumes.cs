@@ -10,6 +10,8 @@ namespace MasterDeploy.Windows;
 
 public sealed record StoragePathEvidence(string Role, int[] Disks, string? Issue);
 public sealed record StorageInterfaceEvidence(int ExpectedDisk, int? ObservedDisk, string? Issue);
+public sealed record TargetVolumeEvidence(int PartitionNumber, int[] Disks, string? Issue);
+public sealed record TargetVolumeObservation(IReadOnlyList<TargetVolumeEvidence> Volumes, string? Issue);
 
 public static class StorageVolumes
 {
@@ -79,19 +81,71 @@ public static class StorageVolumes
                 boundary + 1 >= resolved.Length || resolved[boundary + 1] != '\\')
                 throw new IOException("O caminho final não aponta para um volume local identificável.");
 
-            using var volume = OpenMetadata(resolved[..(boundary + 1)], 0);
-            var extents = new byte[4096];
-            if (!DeviceIoControl(volume, GetVolumeDiskExtents, 0, 0, extents, extents.Length, out int used, 0))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            return new(role, ReadDiskNumbers(extents.AsSpan(0, used)), null);
+            return new(role, DiskNumbers(ReadExtents(resolved[..(boundary + 1)])), null);
         }
-        catch (Exception error) when (error is IOException or Win32Exception or ArgumentException or OverflowException)
+        catch (Exception error) when (error is IOException or InvalidDataException or Win32Exception or ArgumentException or OverflowException)
         {
             return new(role, [], error.Message);
         }
     }
 
-    private static int[] ReadDiskNumbers(ReadOnlySpan<byte> buffer)
+    public static TargetVolumeObservation ObserveTargetVolumes(DiskSnapshot selected, StorageObservation? inventory)
+    {
+        if (inventory?.PartitionMounts is not { } mounts ||
+            inventory.Warnings.Any(warning => warning.StartsWith("Get-Partition:", StringComparison.Ordinal)))
+            return new([], "Mapeamento de volumes do inventário indisponível.");
+        if (StoragePreflight.FindTarget(selected, inventory) is not { } disk)
+            return new([], "O SSD selecionado já não corresponde ao inventário.");
+
+        var entries = mounts.Where(mount => mount.DiskNumber == disk.Number).ToLookup(mount => mount.PartitionNumber);
+        if (entries.Count != disk.Partitions.Count)
+            return new([], "As partições e os volumes informados pelo inventário divergem.");
+
+        var volumes = disk.Partitions.Select(partition =>
+        {
+            var rows = entries[partition.Number].ToArray();
+            return rows.Length == 1
+                ? ObservePartition(disk.Number, partition, rows[0].AccessPaths)
+                : new TargetVolumeEvidence(partition.Number, [], "Mapeamento de partição ausente ou ambíguo.");
+        }).ToArray();
+        return new(volumes, null);
+    }
+
+    private static TargetVolumeEvidence ObservePartition(int disk, PartitionSnapshot partition, string[] paths)
+    {
+        var names = paths.Where(path => path.StartsWith(VolumePrefix, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (names.Length != 1 || names[0].Length != VolumePrefix.Length + 38 ||
+            !names[0].EndsWith(@"}\", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(names[0].AsSpan(VolumePrefix.Length, names[0].Length - VolumePrefix.Length - 2), "D", out _))
+            return new(partition.Number, [], "A partição não possui uma identificação de volume inequívoca.");
+
+        try
+        {
+            var extents = ReadExtents(names[0][..^1]);
+            bool matches = extents.Length == 1 && extents[0].Disk == disk &&
+                extents[0].Offset == partition.Offset && extents[0].Length == partition.Size;
+            return new(partition.Number, DiskNumbers(extents), matches
+                ? null : "A extensão física do volume diverge da partição selecionada.");
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or Win32Exception)
+        {
+            return new(partition.Number, [], error.Message);
+        }
+    }
+
+    private static DiskExtent[] ReadExtents(string volumePath)
+    {
+        using var volume = OpenMetadata(volumePath, 0);
+        var extents = new byte[4096];
+        if (!DeviceIoControl(volume, GetVolumeDiskExtents, 0, 0, extents, extents.Length, out int used, 0))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (used < 0 || used > extents.Length)
+            throw new InvalidDataException("O tamanho da resposta do volume é inválido.");
+        return ParseExtents(extents.AsSpan(0, used));
+    }
+
+    private static DiskExtent[] ParseExtents(ReadOnlySpan<byte> buffer)
     {
         const int firstExtent = 8;
         const int extentSize = 24;
@@ -101,16 +155,23 @@ public static class StorageVolumes
         if (count <= 0 || count > (buffer.Length - firstExtent) / extentSize)
             throw new InvalidDataException("A quantidade de extensões do volume é inválida.");
 
-        var disks = new SortedSet<int>();
+        var extents = new DiskExtent[count];
         for (int index = 0; index < count; index++)
         {
-            var disk = BinaryPrimitives.ReadInt32LittleEndian(buffer[(firstExtent + index * extentSize)..]);
-            if (disk < 0)
-                throw new InvalidDataException("O volume retornou um número de disco inválido.");
-            disks.Add(disk);
+            var item = buffer[(firstExtent + index * extentSize)..];
+            var disk = BinaryPrimitives.ReadInt32LittleEndian(item);
+            long offset = BinaryPrimitives.ReadInt64LittleEndian(item[8..]);
+            long length = BinaryPrimitives.ReadInt64LittleEndian(item[16..]);
+            if (disk < 0 || offset < 0 || length <= 0)
+                throw new InvalidDataException("O volume retornou uma extensão inválida.");
+            extents[index] = new(disk, offset, length);
         }
-        return [.. disks];
+        return extents;
     }
+
+    private static int[] DiskNumbers(DiskExtent[] extents) => extents.Select(item => item.Disk).Distinct().Order().ToArray();
+
+    private sealed record DiskExtent(int Disk, long Offset, long Length);
 
     private static SafeFileHandle OpenMetadata(string path, uint flags)
     {

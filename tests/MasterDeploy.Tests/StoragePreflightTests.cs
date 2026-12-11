@@ -22,7 +22,7 @@ public sealed class StoragePreflightTests
     public void TargetProtectionAcceptsConsistentEvidenceWithWindowsOnAnotherDisk()
     {
         var data = Observation(new(4, [], []), Windows, External);
-        var issues = TargetProtection.FindIssues(External, data, new(0, 0, null), [new("ISO selecionada", [4], null)]);
+        var issues = TargetProtection.FindIssues(External, data, new(0, 0, null), [new("ISO selecionada", [4], null)], new([], null));
         Assert.Empty(issues);
     }
 
@@ -31,7 +31,8 @@ public sealed class StoragePreflightTests
     {
         var data = Observation(new(4, [], []), Windows, External);
         var issues = TargetProtection.FindIssues(External, data, new(0, 0, null),
-            [new("ISO selecionada", [0, 4], null), new("Aplicativo", [7], null), new("Temporários", [], "Falha")]);
+            [new("ISO selecionada", [0, 4], null), new("Aplicativo", [7], null), new("Temporários", [], "Falha")],
+            new([], null));
         Assert.Contains(issues, issue => issue.StartsWith("ISO selecionada:", StringComparison.Ordinal));
         Assert.Contains(issues, issue => issue.StartsWith("Aplicativo:", StringComparison.Ordinal));
         Assert.Contains(issues, issue => issue.StartsWith("Temporários:", StringComparison.Ordinal));
@@ -42,9 +43,30 @@ public sealed class StoragePreflightTests
     {
         var changed = External with { Partitions = [new PartitionSnapshot(1, 1048576, 1048576, "NTFS", "E")] };
         var data = Observation(new(4, [], []), Windows, changed);
-        var issues = TargetProtection.FindIssues(External, data, new(0, 1, null), [new("ISO selecionada", [4], null)]);
+        var issues = TargetProtection.FindIssues(External, data, new(0, 1, null), [new("ISO selecionada", [4], null)],
+            new([new(1, [0], null)], null));
         Assert.Contains(issues, issue => issue.Contains("interface", StringComparison.Ordinal));
         Assert.Contains(issues, issue => issue.Contains("partições", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TargetProtectionRejectsVolumeThatSpansTheProtectedDisk()
+    {
+        var target = External with { Partitions = [new PartitionSnapshot(1, 1048576, 1048576, "NTFS", null)] };
+        var data = Observation(new(4, [], []), Windows, target);
+        var issues = TargetProtection.FindIssues(target, data, new(0, 0, null), [new("ISO selecionada", [4], null)],
+            new([new(1, [0, 4], null)], null));
+        Assert.Contains(issues, value => value.StartsWith("Partição 1:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TargetVolumeObservationRejectsDriveLetterWithoutVolumeGuid()
+    {
+        var target = External with { Partitions = [new PartitionSnapshot(1, 1048576, 1048576, "NTFS", "E")] };
+        var data = Observation(new(4, [], []), Windows, target) with { PartitionMounts = [new(0, 1, [@"E:\"])] };
+        var evidence = Assert.Single(StorageVolumes.ObserveTargetVolumes(target, data).Volumes);
+        Assert.NotNull(evidence.Issue);
+        Assert.Empty(evidence.Disks);
     }
 
     [Fact]

@@ -72,6 +72,13 @@ $record = [ordered]@{
         }
     })
     CriticalDisks = [ordered]@{ WindowsDisk = $windowsDisk; PagingDisks = @($pagingDisks | Sort-Object -Unique); Issues = @($criticalIssues | Sort-Object -Unique) }
+    PartitionMounts = @(foreach ($part in $partitions) {
+        [ordered]@{
+            DiskNumber = [int]$part.DiskNumber
+            PartitionNumber = [int]$part.PartitionNumber
+            AccessPaths = @($part.AccessPaths | Where-Object { $_ })
+        }
+    })
     Warnings = @(if ($partitionErrors) { 'Get-Partition: leitura parcial ou indisponível.' }
         if ($diskDriveErrors) { 'Win32_DiskDrive: fonte indisponível.' }
         if ($pnpErrors) { 'Win32_PnPEntity: fonte indisponível.' })

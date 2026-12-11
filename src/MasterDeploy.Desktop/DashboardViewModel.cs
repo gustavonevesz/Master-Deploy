@@ -196,7 +196,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         var windowsVersion = IsoImages.WindowsVersion;
         var mode = Mode;
         var firmware = Firmware;
-        var (history, protectedPaths, targetInterface) = await Task.Run(() =>
+        var result = observation;
+        var capturedAt = lastReadAt;
+        var (history, protectedPaths, targetInterface, targetVolumes) = await Task.Run(() =>
         {
             var paths = new[]
             {
@@ -207,15 +209,15 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 StorageVolumes.Observe("ISO selecionada", iso?.Entry.Path)
             };
             var target = selectedDisk is null ? null : StorageVolumes.ObserveInterface(selectedDisk);
-            return (journal.Read(int.MaxValue), paths, target);
+            var volumes = selectedDisk is null ? null : StorageVolumes.ObserveTargetVolumes(selectedDisk, result);
+            return (journal.Read(int.MaxValue), paths, target, volumes);
         }, lifetime.Token);
-        var result = observation;
         var report = new
         {
             SchemaVersion = 3,
             ApplicationVersion = typeof(DashboardViewModel).Assembly.GetName().Version?.ToString(),
             ExportedAt = DateTimeOffset.Now,
-            CapturedAt = lastReadAt,
+            CapturedAt = capturedAt,
             Mode = "Somente leitura",
             LastInventoryFailure = lastReadFailure is { } failure ? new { CapturedAt = failure.At, failure.Message } : null,
             LastPreflight = storageSession.LastPreflight is { } record
@@ -240,8 +242,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             PlugAndPlay = result?.PlugAndPlay,
             SelectedDiskNumber = selectedDisk?.Number,
             TargetInterface = targetInterface,
+            TargetVolumes = targetVolumes,
             TargetProtectionIssues = selectedDisk is null ? null
-                : TargetProtection.FindIssues(selectedDisk, result, targetInterface, protectedPaths),
+                : TargetProtection.FindIssues(selectedDisk, result, targetInterface, protectedPaths, targetVolumes),
             Configuration = new
             {
                 Iso = iso?.Name, WindowsVersion = windowsVersion, Mode = mode, Firmware = firmware,

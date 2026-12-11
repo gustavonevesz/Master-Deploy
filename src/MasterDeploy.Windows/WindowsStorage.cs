@@ -9,7 +9,10 @@ namespace MasterDeploy.Windows;
 public sealed record PlugAndPlayObservation(string Name, string Service, string Class,
     int? ProblemCode, bool ReportedByDiskDrive);
 
-public sealed record StorageObservation(DiskSnapshot[] Disks, PlugAndPlayObservation[] PlugAndPlay, string[] Warnings, CriticalDiskObservation? CriticalDisks = null);
+public sealed record StoragePartitionMount(int DiskNumber, int PartitionNumber, string[] AccessPaths);
+
+public sealed record StorageObservation(DiskSnapshot[] Disks, PlugAndPlayObservation[] PlugAndPlay, string[] Warnings,
+    CriticalDiskObservation? CriticalDisks = null, StoragePartitionMount[]? PartitionMounts = null);
 
 public sealed class WindowsStorage
 {

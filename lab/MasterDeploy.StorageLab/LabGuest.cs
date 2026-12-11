@@ -130,10 +130,10 @@ internal static partial class LabGuest
         throw new IOException($"Disco {serial} não apareceu. Última leitura: {string.Join(", ", lastSeen)}.");
     }
 
-    private static SafeFileHandle OpenForWrite(DiskIdentity expected, int number)
+    private static SafeFileHandle OpenForWrite(DiskIdentity expected, int number, long bytes = DiskBytes)
     {
         // Check with a read-only handle, then verify again on the very handle that would perform the write.
-        RequireTarget(expected);
+        RequireTarget(expected, bytes);
         using (var reader = Open(number, GenericRead))
             RequireIdentity(reader, expected, number);
 

@@ -52,3 +52,9 @@ $index = 4 # Windows 10 Pro na ISO usada no ensaio. Confirme o índice na sua m�
 O modo `boot` carrega apenas o QCOW2 preparado e preserva o arquivo original com um snapshot temporário. Ele grava capturas em uma subpasta `boot-*` por até 15 minutos no ensaio rápido e até 30 minutos no ensaio completo. No ensaio completo, confirme a tela de configuração inicial do Windows em uma captura. Crie um arquivo vazio chamado `stop` na subpasta para encerrar a captura antes do limite. Em emulação por software, a aplicação da imagem completa pode levar mais de uma hora.
 
 O cenário depende do isolamento da VM e de um substituto sem partições. A perda da identidade ou do vínculo dos volumes encerra o DISM e impede a etapa de boot. Windows 11, UEFI/GPT, recuperação e dispositivos físicos requerem ensaios próprios.
+
+## Transferência de uma implantação aprovada
+
+Com o executável de laboratório publicado, use clone com os argumentos QEMU, ISO do Windows 10, pasta de saída e pasta do ensaio deploy aprovado. O modo clone-swap recebe os mesmos argumentos e adiciona a troca USB depois da primeira gravação. Cada execução cria discos virtuais próprios e uma mídia de controle. O relatório indica bytes cobertos e comparação dos setores. Use boot na pasta do clone aprovado para iniciar somente o disco de destino. A forma de execução e os limites da prova constam da [avaliação de imagem intermediária](../docs/testing/intermediate-image.md).
+
+O boot convencional usa TCG. O modo experimental boot-whpx usa um processador virtual e o acelerador WHPX quando disponível. Ambos iniciam o destino em snapshot, sem anexar a mídia de instalação nem os outros discos do ensaio.

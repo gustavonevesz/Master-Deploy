@@ -18,6 +18,12 @@ internal static class Program
                 case ["copy-swap", var qemu, var windowsIso, var artifacts]:
                     LabHost.RunAsync(qemu, windowsIso, artifacts, copyImage: true).GetAwaiter().GetResult();
                     return 0;
+                case ["clone" or "clone-swap", var qemu, var windowsIso, var artifacts, var deployment]:
+                    LabHost.RunCloneAsync(qemu, windowsIso, artifacts, deployment, args[0] == "clone-swap")
+                        .GetAwaiter().GetResult();
+                    return 0;
+                case ["guest-clone" or "guest-clone-swap"]:
+                    return LabGuest.TransferPreparedImage(args[0] == "guest-clone-swap");
                 case ["guest-copy-swap"]:
                     return LabGuest.RunImageCopy();
                 case ["deploy" or "deploy-swap", var qemu, var windowsIso, var artifacts, var index]
@@ -32,12 +38,13 @@ internal static class Program
                     return 0;
                 case ["guest-smoke"]:
                     return LabGuest.Deploy(1, useWinPeImage: true);
-                case ["boot", var qemu, var run]:
-                    LabHost.BootAsync(qemu, run).GetAwaiter().GetResult();
+                case ["boot" or "boot-whpx", var qemu, var run]:
+                    LabHost.BootAsync(qemu, run, useWhpx: args[0] == "boot-whpx").GetAwaiter().GetResult();
                     return 0;
                 default:
                     Console.Error.WriteLine("Uso: MasterDeploy.StorageLab run|copy-swap|smoke|deploy|deploy-swap <qemu.exe> <Windows.iso> <artifacts> [índice]");
-                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab boot <qemu.exe> <pasta do ensaio smoke ou deploy>");
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab boot|boot-whpx <qemu.exe> <pasta do ensaio smoke, deploy ou clone>");
+                    Console.Error.WriteLine("Uso: MasterDeploy.StorageLab clone|clone-swap <qemu.exe> <Windows.iso> <artifacts> <pasta deploy>");
                     return 2;
             }
         }
@@ -49,7 +56,7 @@ internal static class Program
         }
     }
 
-    internal static void BuildSeedIso(string path, string guestCommand, bool includeFixtures)
+    internal static void BuildSeedIso(string path, string guestCommand, bool includeFixtures, string? extentMap = null)
     {
         const string unattended = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -93,6 +100,8 @@ internal static class Program
             builder.AddFile("FIRST.RAW", Path.Combine(folder, "FIRST.RAW"));
             builder.AddFile("SECOND.RAW", Path.Combine(folder, "SECOND.RAW"));
         }
+        if (extentMap is not null)
+            builder.AddFile("EXTENTS.TXT", System.Text.Encoding.UTF8.GetBytes(extentMap));
         builder.Build(path);
     }
 }

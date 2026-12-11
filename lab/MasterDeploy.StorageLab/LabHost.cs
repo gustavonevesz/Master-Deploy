@@ -9,7 +9,7 @@ namespace MasterDeploy.StorageLab;
 internal static partial class LabHost
 {
     internal static async Task RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
-        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false)
+        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         iso = RequireLocalFile(iso, ".iso");
@@ -17,24 +17,32 @@ internal static partial class LabHost
             $"run-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}")).FullName;
         string PathInRun(string name) => Path.Combine(run, name);
 
-        bool deploying = imageIndex.HasValue;
-        var targetName = deploying ? "target.qcow2" : "target.raw";
-        string protectedDisk = PathInRun("protected.raw"), targetDisk = PathInRun(targetName), spareDisk = PathInRun("spare.raw");
+        bool deploying = imageIndex.HasValue && clone is null;
+        bool usesQcow = deploying || clone is not null;
+        var targetName = usesQcow ? "target.qcow2" : "target.raw";
+        var spareName = clone is null ? "spare.raw" : "spare.qcow2";
+        string protectedDisk = PathInRun("protected.raw"), targetDisk = PathInRun(targetName), spareDisk = PathInRun(spareName);
         CreateDisk(protectedDisk, 1);
-        if (deploying)
+        if (usesQcow)
             await CreateDeployDiskAsync(emulator, targetDisk);
         else
             CreateDisk(targetDisk, 2);
-        CreateDisk(spareDisk, 3);
+        if (clone is null)
+            CreateDisk(spareDisk, 3);
+        else
+            await CreateDeployDiskAsync(emulator, spareDisk);
         var diskFiles = new[] { protectedDisk, targetDisk, spareDisk };
         var before = diskFiles.Select(Hash).ToArray();
         string?[] expected = [.. before];
-        expected[1] = deploying ? null : ExpectedTargetHash(targetDisk);
+        expected[1] = usesQcow ? null : ExpectedTargetHash(targetDisk);
         if (copyImage)
             expected[1] = CreateCopyFixtures(run);
         var guestCommand = copyImage ? "guest-copy-swap" : useWinPeImage ? "guest-smoke"
             : deploying ? $"guest-deploy {imageIndex}" : "guest";
-        Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage);
+        if (clone is not null)
+            guestCommand = clone.Swap ? "guest-clone-swap" : "guest-clone";
+        Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage,
+            clone is null ? null : JsonSerializer.Serialize(clone.Ranges));
         var traceDisk = PathInRun("trace.raw");
         CreateTraceDisk(traceDisk);
 
@@ -47,7 +55,7 @@ internal static partial class LabHost
             $"if=none,format={format},id={id},file={file.Replace(",", ",,")},readonly={(readOnly ? "on" : "off")}";
         string[] arguments =
         [
-            "-name", "Master Deploy Storage Lab", "-machine", "pc", "-accel", "tcg,thread=multi", "-m", "3072",
+            "-name", "Master Deploy Storage Lab", "-machine", "pc", "-accel", "tcg,thread=multi", "-m", clone is { Swap: true } ? "2048" : "3072",
             "-smp", "2", "-no-reboot", "-nic", "none", "-nodefaults", "-display", "none",
             "-device", "VGA", "-monitor", "none", "-qmp", "stdio", "-serial", "none",
             "-smbios", $"type=1,manufacturer={LabGuest.Manufacturer},product={LabGuest.Product}",
@@ -55,8 +63,8 @@ internal static partial class LabHost
             "-drive", Media("lab-control.iso", "control", true), "-device", "ide-cd,bus=ide.1,unit=1,drive=control",
             "-drive", Media("protected.raw", "protected", false),
             "-device", $"ide-hd,bus=ide.0,unit=0,drive=protected,serial={LabGuest.ProtectedSerial}",
-            "-drive", Media(targetName, "target", false, deploying ? "qcow2" : "raw"),
-            "-drive", Media("spare.raw", "spare", false),
+            "-drive", Media(targetName, "target", false, usesQcow ? "qcow2" : "raw"),
+            "-drive", Media(spareName, "spare", false, clone is null ? "raw" : "qcow2"),
             "-device", "qemu-xhci,id=labusb",
             "-blockdev", "driver=raw,node-name=trace,file.driver=file,file.filename=trace.raw,file.locking=off",
             "-device", "usb-storage,bus=labusb.0,port=2,drive=trace,id=trace-usb,serial=MDLAB-TRACE,removable=on",
@@ -64,6 +72,13 @@ internal static partial class LabHost
         ];
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
+        if (clone is not null)
+        {
+            startInfo.ArgumentList.Add("-drive");
+            startInfo.ArgumentList.Add(Media(clone.File, "image", true, "qcow2"));
+            startInfo.ArgumentList.Add("-device");
+            startInfo.ArgumentList.Add($"usb-storage,bus=labusb.0,port=3,drive=image,serial={LabGuest.CloneSourceSerial}");
+        }
 
         Console.WriteLine($"Arquivos do laboratório: {run}");
         var began = DateTimeOffset.Now;
@@ -81,7 +96,7 @@ internal static partial class LabHost
                 await WaitForGuestAsync(process, traceDisk, "DEPLOY:apply-start", TimeSpan.FromMinutes(12), CaptureStatus);
                 Console.WriteLine("O DISM iniciou a aplicação da imagem na VM.");
             }
-            if (!deploying || swapDuringApply)
+            if ((clone is null && !deploying) || swapDuringApply || clone?.Swap == true)
             {
                 if (!deploying)
                     await WaitForGuestAsync(process, traceDisk, "LAB:swap-requested", TimeSpan.FromMinutes(8), CaptureStatus);
@@ -94,7 +109,10 @@ internal static partial class LabHost
                 await SwapUsbAsync(monitor);
             }
             var completion = !deploying ? "LAB:pass" : swapDuringApply ? "DEPLOY:swap-stopped" : "DEPLOY:prepared";
-            var completionTimeout = useWinPeImage ? TimeSpan.FromMinutes(20)
+            if (clone is not null)
+                completion = clone.Swap ? "CLONE:swap-verified" : "CLONE:copied";
+            var completionTimeout = clone is { Swap: false } ? TimeSpan.FromHours(1)
+                : useWinPeImage ? TimeSpan.FromMinutes(20)
                 : deploying && !swapDuringApply ? TimeSpan.FromHours(2) : TimeSpan.FromMinutes(2);
             await WaitForGuestAsync(process, traceDisk, completion, completionTimeout, CaptureStatus);
             guestPassed = true;
@@ -137,15 +155,41 @@ internal static partial class LabHost
             ExpectedSha256 = expected[index], MatchesExpectation = expected[index] is null
                 ? after[index] != before[index] : after[index] == expected[index]
         }).ToArray();
-        bool success = guestPassed && process.ExitCode == 0 && reportDisks.All(disk => disk.MatchesExpectation) &&
+        bool? sectorsVerified = null;
+        if (guestPassed && clone is not null)
+        {
+            try
+            {
+                await VerifyCloneAsync(emulator, targetDisk, clone, run);
+                sectorsVerified = Hash(clone.File) == clone.Sha256;
+                if (sectorsVerified == false)
+                    failure = "A imagem de origem foi alterada durante o ensaio.";
+            }
+            catch (Exception error)
+            {
+                sectorsVerified = false;
+                failure = error.Message;
+            }
+        }
+        string[] markers = clone is null ? Evidence(deploying, swapDuringApply, copyImage)
+            : clone.Swap ? ["LAB:system-blocked", "CLONE:prefix-written", "LAB:clone-interrupted-blocked",
+                "LAB:replacement-blocked", "CLONE:swap-verified"]
+            : ["LAB:system-blocked", "CLONE:copied"];
+        bool success = guestPassed && sectorsVerified != false && process.ExitCode == 0 && reportDisks.All(disk => disk.MatchesExpectation) &&
             (!useWinPeImage || guestLog.Contains("DEPLOY:target-path-exit 0", StringComparison.Ordinal)) &&
-            Evidence(deploying, swapDuringApply, copyImage).All(token => guestLog.Contains(token, StringComparison.Ordinal));
+            markers.All(token => guestLog.Contains(token, StringComparison.Ordinal));
         var report = new
         {
             StartedAt = began, FinishedAt = DateTimeOffset.Now,
-            Mode = copyImage ? "copy-swap" : useWinPeImage ? "smoke"
+            Mode = clone is not null ? (clone.Swap ? "clone-swap" : "clone") : copyImage ? "copy-swap" : useWinPeImage ? "smoke"
                 : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
             ImageIndex = imageIndex, IsoSha256 = deploying ? Hash(iso) : null,
+            Source = clone is null ? null : new
+            {
+                clone.File, clone.Sha256, SectorBytes = CloneSource.SectorBytes, VirtualBytes = LabGuest.DeployDiskBytes,
+                BytesExpected = clone.Swap ? clone.FirstWriteBytes : clone.Ranges.Sum(range => range.Length),
+                SectorsVerified = sectorsVerified
+            },
             SwapRequested = swapRequested, GuestPassed = guestPassed, Success = success, Failure = failure,
             EmulatorExitCode = process.ExitCode, EmulatorError = errors, GuestLog = guestLog, Disks = reportDisks
         };

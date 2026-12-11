@@ -20,15 +20,15 @@ internal static partial class LabHost
             throw new IOException($"qemu-img encerrou com código {process.ExitCode}. {await stderr}");
     }
 
-    internal static async Task BootAsync(string emulator, string run)
+    internal static async Task BootAsync(string emulator, string run, bool useWhpx = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "relatorio.json"), ".json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
         var mode = data.GetProperty("Mode").GetString();
-        if (mode is not ("deploy" or "smoke") || !data.GetProperty("Success").GetBoolean())
-            throw new InvalidOperationException("O boot exige um ensaio smoke ou deploy aprovado.");
+        if (mode is not ("deploy" or "smoke" or "clone") || !data.GetProperty("Success").GetBoolean())
+            throw new InvalidOperationException("O boot exige um ensaio smoke, deploy ou clone aprovado.");
 
         var target = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
         using var image = File.OpenRead(target);
@@ -38,7 +38,9 @@ internal static partial class LabHost
                 disk.GetProperty("AfterSha256").GetString() == imageHash))
             throw new InvalidOperationException("O SHA-256 do disco virtual diverge do relatório do ensaio.");
 
-        var evidence = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(reportPath)!, $"boot-{Guid.NewGuid():N}"));
+        var accelerator = useWhpx ? "whpx" : "tcg,thread=multi";
+        var evidence = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(reportPath)!,
+            $"boot-{(useWhpx ? "whpx-" : "")}{Guid.NewGuid():N}"));
         var start = new ProcessStartInfo(emulator)
         {
             WorkingDirectory = evidence.FullName, UseShellExecute = false, CreateNoWindow = true,
@@ -46,7 +48,7 @@ internal static partial class LabHost
         };
         string[] arguments =
         [
-            "-name", "Master Deploy Boot Lab", "-machine", "pc", "-accel", "tcg,thread=multi", "-m", "3072", "-smp", "2",
+            "-name", "Master Deploy Boot Lab", "-machine", "pc", "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
             "-nic", "none", "-nodefaults", "-display", "none", "-device", "VGA", "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-snapshot",
             "-drive", $"if=none,format=qcow2,id=boot,file={target.Replace(",", ",,")}",
@@ -62,7 +64,7 @@ internal static partial class LabHost
         try
         {
             await monitor.ConnectAsync();
-            var frames = mode == "smoke" ? 45 : 90;
+            var frames = useWhpx ? 30 : mode == "smoke" ? 45 : 90;
             for (var frame = 1; frame <= frames; frame++)
             {
                 await Task.Delay(TimeSpan.FromSeconds(20));

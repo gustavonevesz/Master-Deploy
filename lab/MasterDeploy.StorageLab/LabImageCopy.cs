@@ -59,10 +59,7 @@ internal static partial class LabGuest
         {
             source.ReadExactly(buffer);
             PositionImage(device, identity, offset);
-            if (!WriteFile(device, buffer, buffer.Length, out int written, 0))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Falha ao gravar o bloco.");
-            if (written != buffer.Length)
-                throw new IOException("A gravação retornou um bloco incompleto.");
+            WriteImageBlock(device, buffer, buffer.Length);
             if (offset == 0)
                 firstBlockWritten?.Invoke();
         }
@@ -86,9 +83,17 @@ internal static partial class LabGuest
             throw new IOException("O SHA-256 da imagem gravada diverge da origem.");
     }
 
-    private static void PositionImage(SafeFileHandle device, DiskIdentity identity, long offset)
+    private static void WriteImageBlock(SafeFileHandle device, byte[] buffer, int count)
     {
-        RequireTarget(identity);
+        if (!WriteFile(device, buffer, count, out int written, 0))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Falha ao gravar o bloco.");
+        if (written != count)
+            throw new IOException("A gravação retornou um bloco incompleto.");
+    }
+
+    private static void PositionImage(SafeFileHandle device, DiskIdentity identity, long offset, long bytes = DiskBytes)
+    {
+        RequireTarget(identity, bytes);
         RequireIdentity(device, identity, identity.Number);
         if (!SetFilePointerEx(device, offset, out _, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Falha ao posicionar o bloco.");

@@ -27,6 +27,11 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private DateTimeOffset? lastReadAt;
     private (DateTimeOffset At, string Message)? lastReadFailure;
     private bool refreshing;
+    private CancellationTokenSource? checkingPhysical;
+    private PhysicalCheckResult? physicalCheck;
+    private DeploymentSource? inspectedSource;
+    private IReadOnlyList<PlannedPartition>? physicalLayout;
+    private long physicalRevision;
 
     internal static DiskSnapshot InternalDisk { get; } = new(0, "Sistema virtual", 512 * GiB, "NVMe",
         "synthetic-system-id", "MD-SYSTEM", "synthetic/system", true, true, false, false, false, "Healthy", "Online", "GPT", []);
@@ -47,12 +52,19 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         this.readStorage = readStorage;
         Refresh = new ActionCommand(RefreshAsync, () => !refreshing && CanConfigure);
         Preflight = new ActionCommand(() => RefreshAsync(SelectedDevice?.Disk), () => !refreshing && CanConfigure && SelectedDevice is not null);
-        ExportDiagnostics = new ActionCommand(ExportAsync, () => lastReadAt is not null && !IsSimulating);
+        ExportDiagnostics = new ActionCommand(ExportAsync, () => lastReadAt is not null && CanConfigure);
         IsoImages = new IsoLibraryViewModel(isoLibrary, lifetime.Token);
+        IsoImages.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(IsoLibraryViewModel.WindowsVersion))
+                Changed(nameof(IsPhysicalProfile));
+        };
         Run = new ActionCommand(RunAsync, () => !refreshing && CanConfigure && !IsoImages.IsBusy &&
             SelectedDevice is { Safety: DiskSafety.ReadOnlyInventory } && IsoImages.Selected is { Available: true } &&
             (IsoImages.WindowsVersion != 11 || Firmware == Firmwares[0]));
-        Cancel = new ActionCommand(() => running?.Cancel(), () => IsSimulating);
+        CheckPhysical = new ActionCommand(() => CheckPhysicalAsync(false), CanCheckPhysical);
+        CheckAsAdministrator = new ActionCommand(() => CheckPhysicalAsync(true), CanCheckPhysical);
+        Cancel = new ActionCommand(() => (running ?? checkingPhysical)?.Cancel(), () => !CanConfigure);
         ReloadHistory();
     }
 
@@ -85,7 +97,13 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public string SimulationStatus { get; private set; } = "";
     public IReadOnlyList<HistoryRow> History { get; private set; } = [];
     public bool IsSimulating => running is not null;
-    public bool CanConfigure => !IsSimulating;
+    public bool CanConfigure => !IsSimulating && checkingPhysical is null;
+    public bool IsBusyOperation => !CanConfigure;
+    public bool IsPhysicalProfile => Mode == Modes[0] && Firmware == Firmwares[1] && IsoImages.WindowsVersion == 10;
+    public string PhysicalStatus { get; private set; } = "";
+    public string PhysicalWriteBlock => PhysicalPreflight.WriteBlock;
+    public ICommand CheckPhysical { get; }
+    public ICommand CheckAsAdministrator { get; }
     internal bool IsRefreshing => refreshing;
 
     public ICommand Refresh { get; }
@@ -251,7 +269,18 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 InspectionCurrent = iso?.InspectionCurrent, LastInspection = iso?.Entry.LastInspection
             },
             LastSimulationStatus = SimulationStatus,
-            SimulationHistory = history
+            SimulationHistory = history,
+            PhysicalCheck = physicalCheck is null ? null : new
+            {
+                Source = inspectedSource,
+                Layout = physicalLayout,
+                Result = physicalCheck,
+                MatchesCurrentSelection = IsPhysicalProfile && physicalRevision == storageSession.NotificationRevision &&
+                    physicalCheck.Preflight is { Target: var checkedTarget } && selectedDisk is not null &&
+                    StoragePolicy.SameDisk(checkedTarget, selectedDisk) && checkedTarget.Number == selectedDisk.Number &&
+                    checkedTarget.Partitions.SequenceEqual(selectedDisk.Partitions) &&
+                    string.Equals(inspectedSource?.Path, iso?.Entry.Path, StringComparison.OrdinalIgnoreCase)
+            }
         };
         var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".master-deploy-{Guid.NewGuid():N}.tmp");
         try
@@ -318,6 +347,106 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
     }
 
+    private bool CanCheckPhysical() => IsPhysicalProfile && CanConfigure && !refreshing && !IsoImages.IsBusy &&
+        SelectedDevice is { Safety: DiskSafety.ReadOnlyInventory } && IsoImages.Selected is { Available: true };
+
+    private async Task CheckPhysicalAsync(bool administrator)
+    {
+        if (!CanCheckPhysical() || SelectedDevice is not { Disk: var disk } || IsoImages.Selected is not { } iso)
+            return;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        checkingPhysical = cancellation;
+        Changed(nameof(CanConfigure));
+        Changed(nameof(IsBusyOperation));
+        var id = Guid.NewGuid();
+        var started = DateTimeOffset.UtcNow;
+        physicalRevision = storageSession.NotificationRevision;
+        var revision = storageSession.NotificationRevision;
+        inspectedSource = null;
+        physicalCheck = null;
+        physicalLayout = null;
+        try
+        {
+            SetPhysicalStatus("Lendo a edição e calculando o SHA-256 da ISO…");
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            inspectedSource = source;
+            physicalLayout = PhysicalPlan.PreviewLayout(disk.Size);
+            var edition = $"{source.Edition.Name}, x64, índice {source.Edition.Index}";
+            SetPhysicalStatus($"{edition}. Conferindo a identidade e os volumes do SSD…");
+            var check = await Task.Run(() => PhysicalPreflightReader.ReadAsync(disk, source.Path, cancellation.Token), cancellation.Token);
+            if (storageSession.NotificationRevision != revision)
+                throw new InvalidOperationException("O Windows informou mudança nas interfaces de disco. Repita a pré-verificação.");
+
+            physicalCheck = new(check, check.IdentificationIssues.Count == 0 ? "GravacaoBloqueada" : "IdentificacaoInconclusiva",
+                check.IdentificationIssues.Count == 0 ? PhysicalPreflight.WriteBlock : string.Join(" ", check.IdentificationIssues));
+            if (administrator && check.IdentificationIssues.Count == 0)
+            {
+                SetPhysicalStatus($"{edition}. Aguardando a revalidação administrativa em leitura…");
+                var elevatedCheck = await PhysicalProtocol.RequestAsync(new(id, disk, source, DateTimeOffset.UtcNow), cancellation.Token);
+                physicalCheck = elevatedCheck with { Preflight = elevatedCheck.Preflight ?? check };
+                if (storageSession.NotificationRevision != revision)
+                    throw new InvalidOperationException("O inventário mudou durante a revalidação administrativa.");
+            }
+            SetPhysicalStatus($"{edition}. {physicalCheck.Issue}");
+        }
+        catch (OperationCanceledException)
+        {
+            physicalCheck = new(null, cancellation.IsCancellationRequested ? "Cancelada" : "TempoLimite",
+                cancellation.IsCancellationRequested ? "Pré-verificação cancelada." : "A revalidação administrativa excedeu o tempo limite.");
+            SetPhysicalStatus(physicalCheck.Issue!);
+        }
+        catch (Exception error)
+        {
+            var evidence = physicalCheck?.Preflight is { CapturedAt: var captured } prior && captured >= started ? prior : null;
+            physicalCheck = new(evidence, "FalhaAntesDaGravacao", error.Message);
+            SetPhysicalStatus(error.Message);
+        }
+        finally
+        {
+            try
+            {
+                await SavePhysicalCheckAsync(id, started);
+            }
+            catch (Exception error)
+            {
+                SetPhysicalStatus($"{PhysicalStatus} O histórico da pré-verificação não foi salvo. {error.Message}");
+            }
+            checkingPhysical = null;
+            Changed(nameof(CanConfigure));
+            Changed(nameof(IsBusyOperation));
+        }
+    }
+
+    private async Task SavePhysicalCheckAsync(Guid id, DateTimeOffset started)
+    {
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MasterDeploy", "PhysicalChecks");
+        Directory.CreateDirectory(directory);
+        await using var log = new FileStream(Path.Combine(directory, $"{id:N}.json"), FileMode.CreateNew, FileAccess.Write,
+            FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.WriteThrough);
+        await JsonSerializer.SerializeAsync(log, new
+        {
+            Id = id,
+            Tipo = "PreVerificacaoFisicaEmLeitura",
+            Versao = typeof(DashboardViewModel).Assembly.GetName().Version?.ToString(),
+            Compilacao = typeof(DashboardViewModel).Assembly
+                .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion,
+            Inicio = started,
+            Fim = DateTimeOffset.UtcNow,
+            Origem = inspectedSource,
+            Layout = physicalLayout,
+            Resultado = physicalCheck
+        }, new JsonSerializerOptions { WriteIndented = true });
+        log.Flush(flushToDisk: true);
+    }
+
+    private void SetPhysicalStatus(string message)
+    {
+        PhysicalStatus = message;
+        Changed(nameof(PhysicalStatus));
+    }
+
     public void Stop() => lifetime.Cancel();
 
 
@@ -336,6 +465,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private void Changed([CallerMemberName] string? property = null)
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+        if (property is nameof(Firmware) or nameof(Mode))
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPhysicalProfile)));
         CommandManager.InvalidateRequerySuggested();
     }
 

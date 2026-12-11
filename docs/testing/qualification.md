@@ -23,3 +23,7 @@ Registre versão do aplicativo, edição/build da estação, firmware, adaptador
 | Distribuição e acessibilidade | Instalação em estações alvo, navegação por teclado, leitor de tela e escala | Pendente |
 
 Ensaios com escrita física exigem autorização específica, laboratório isolado e discos descartáveis. A versão inicial oferece leitura e simulação e só permite executar automaticamente os cenários dessas modalidades.
+
+## Regressão da pré-verificação física
+
+A suíte usa pequenos metadados WIM sintéticos para cobrir índices variáveis, versões e edições incompatíveis, ambiguidade e limites do XML. Também cobre prazo e consumo único por sessão, o layout de prévia MBR e a troca de SSD com o mesmo modelo, capacidade e número. O teste de canal usa um pipe local e verifica os PIDs e a serialização sem solicitar UAC. A instalação elevada, as ferramentas de escrita em hardware e o boot até OOBE permanecem pendentes.

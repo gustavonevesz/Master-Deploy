@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "LTRData.DiscUtils.Core": {
+        "type": "Transitive",
+        "resolved": "1.0.92",
+        "contentHash": "ysVu86eeU+ue8xVTDWXZcso7KmzVlPL3d0XCiLv9j+QT4k709rL9hoS2Cz/FouOfzMpethv14HRnK4gCMkMKAA==",
+        "dependencies": {
+          "LTRData.DiscUtils.Streams": "1.0.92"
+        }
+      },
+      "LTRData.DiscUtils.Iso9660": {
+        "type": "Transitive",
+        "resolved": "1.0.92",
+        "contentHash": "tjnDQ4qaCOARjetEW9wlxE4rzt851GNzgVHfAE/qQkUq9ylcYm/KHymq/ZwYpglNSID/9fmt6ABF9ukErcLOXg==",
+        "dependencies": {
+          "LTRData.DiscUtils.Core": "1.0.92"
+        }
+      },
+      "LTRData.DiscUtils.Streams": {
+        "type": "Transitive",
+        "resolved": "1.0.92",
+        "contentHash": "GGKrLKaK3Y7EngAiWz1PqV6CK902tjztpcODSz/+uoDqbhvgkIN7KMuMGxYOQhytIxoH1XVICY68fbvt3m4tLA==",
+        "dependencies": {
+          "LTRData.Extensions": "1.0.24"
+        }
+      },
+      "LTRData.DiscUtils.Udf": {
+        "type": "Transitive",
+        "resolved": "1.0.92",
+        "contentHash": "MN7YV7ueS6VfqqHLrY93BSEJK3ltxXJ4uYXgSGlXG/nGgAkk1bslDWDSWXK3+ipi/NFcU9IpCUlmuhcQXfmm9A==",
+        "dependencies": {
+          "LTRData.DiscUtils.Core": "1.0.92",
+          "LTRData.DiscUtils.Iso9660": "1.0.92"
+        }
+      },
+      "LTRData.Extensions": {
+        "type": "Transitive",
+        "resolved": "1.0.24",
+        "contentHash": "Tmkv948Mxrw7NO4gxNKvB9VDUMzcH1pv4TC07BWSFEsYTpc7H01bIstpclnDXQoKahrgGqrxo8VqE6BmK/9fug=="
+      },
+      "Microsoft.Data.Sqlite": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "PtnNCUloQOLAXhB09id+0CL2c9yd+9/wi0QHCHPa+zrTKEJTdu07jlUgblFjorYhKnwcHN1VS0z75jN8vFruuQ==",
+        "dependencies": {
+          "Microsoft.Data.Sqlite.Core": "10.0.15",
+          "SQLitePCLRaw.bundle_e_sqlite3": "2.1.13",
+          "SQLitePCLRaw.core": "2.1.13"
+        }
+      },
+      "Microsoft.Data.Sqlite.Core": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "mjDz/zleAF78J1KRN9FludN2bzbsMWoXYSLVcawADle7RBhZYpFZYivGRvbvlH/RtXT/gjO0yhG99tzdFiET+A==",
+        "dependencies": {
+          "SQLitePCLRaw.core": "2.1.13"
+        }
+      },
+      "SQLitePCLRaw.bundle_e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.13",
+        "contentHash": "NlDixlC7uHmo+ojXRgkNvN0tQtVGpLDZ3x2OpgNj+G07VHh5cXSszFDrAiC4BpUiPwkcaeuQkMV9WQ123xVtmQ==",
+        "dependencies": {
+          "SQLitePCLRaw.lib.e_sqlite3": "2.1.13",
+          "SQLitePCLRaw.provider.e_sqlite3": "2.1.13"
+        }
+      },
+      "SQLitePCLRaw.core": {
+        "type": "Transitive",
+        "resolved": "2.1.13",
+        "contentHash": "2joofoinuHBFs0nMX3nKuXgxpXryRkCOdM2Ua6HBqQLLy6IW+5f28ZI+HAvMyF8vG7XfNz/lwfBfE6V4juru8Q=="
+      },
+      "SQLitePCLRaw.lib.e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.13",
+        "contentHash": "D2UAuiGxFYBqeRXjjjGgvJ5UQifzn6wefmSqeKU7XcNGKLbJRP6X7kcPZ6opOBJGdCIlgbSxTvDpBbLvsN594A=="
+      },
+      "SQLitePCLRaw.provider.e_sqlite3": {
+        "type": "Transitive",
+        "resolved": "2.1.13",
+        "contentHash": "ZU60dSqoSNRe49KcQDUmOVgdRtjITOssVXFtiISs+zJXDI4D2Sndwpn2NOtzDQNPu0ZAvpoLPQ+GLKv6iEZn8Q==",
+        "dependencies": {
+          "SQLitePCLRaw.core": "2.1.13"
+        }
+      },
+      "masterdeploy.application": {
+        "type": "Project",
+        "dependencies": {
+          "MasterDeploy.Domain": "[1.0.0, )"
+        }
+      },
+      "masterdeploy.domain": {
+        "type": "Project"
+      },
+      "masterdeploy.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "LTRData.DiscUtils.Udf": "[1.0.92, )",
+          "MasterDeploy.Application": "[1.0.0, )",
+          "Microsoft.Data.Sqlite": "[10.0.15, )"
+        }
+      },
+      "masterdeploy.windows": {
+        "type": "Project",
+        "dependencies": {
+          "MasterDeploy.Application": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

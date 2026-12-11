@@ -25,7 +25,7 @@ public partial class MainWindow : Window
         DataContext = viewModel;
         refreshTimer.Tick += async (_, _) =>
         {
-            if (!viewModel.IsSimulating)
+            if (viewModel.CanConfigure)
                 await viewModel.RefreshAsync();
         };
         notificationRefresh.Tick += async (_, _) =>
@@ -83,7 +83,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (viewModel.IsSimulating)
+        if (viewModel.IsBusyOperation)
         {
             e.Cancel = true;
             viewModel.Cancel.Execute(null);

@@ -32,6 +32,7 @@ public sealed class WindowsStorage
             Convert.ToBase64String(Encoding.Unicode.GetBytes(script)) })
             startInfo.ArgumentList.Add(argument);
 
+        startInfo.Environment["PSModulePath"] = Path.Combine(Path.GetDirectoryName(powershell)!, "Modules");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         using var process = Process.Start(startInfo) ?? throw new IOException("Não foi possível iniciar a consulta do Windows.");

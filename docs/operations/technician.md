@@ -19,3 +19,15 @@ dotnet publish src/MasterDeploy.Desktop -c Release -r win-x64 --self-contained t
 ```
 
 Copie a pasta publicada para um percurso local gravável para a equipe de distribuição e execute `MasterDeploy.Desktop.exe` sem elevação. Para atualizar a cópia portátil, encerre a aplicação antes de substituir a pasta do programa. Para removê-la, encerre e remova a pasta publicada. O histórico do perfil é separado dos binários. Preserve ou remova esse histórico conforme a política aplicável. Assinatura corporativa, instalador e desinstalação gerenciada são itens da fase de distribuição.
+
+## Pré-verificação do perfil Windows 10 Pro x64, Legacy BIOS/MBR
+
+Selecione o SSD externo, a ISO e Legacy na tela principal e use **Pré-verificar implantação**. O aplicativo calcula o SHA-256 e lê a edição e o índice do WIM ou ESD. A leitura é feita diretamente no arquivo ISO e preserva as montagens existentes. O layout exibido no JSON prevê sistema NTFS ativo de 500 MiB, Windows NTFS e recuperação NTFS de 2 GiB. O layout é uma prévia em leitura.
+
+O JSON reúne as evidências da consulta e o resultado da última pré-verificação física. O histórico da consulta é gravado em %LOCALAPPDATA%\MasterDeploy\PhysicalChecks. Cada tentativa recebe um identificador próprio. A análise usa a política USB existente, inclusive para SSD SATA conectado por ponte USB.
+
+**Criar SSD** permanece desabilitado. Uma janela entre a checagem do volume e sua abertura por DiskPart ou pelo Bootsect ainda pode permitir a seleção de um substituto pelo número ou letra. Os parâmetros por caminho e identificador dos cmdlets de Storage são úteis, mas a documentação deles não estabelece que cada chamada retenha o mesmo objeto do kernel sob troca. O laboratório comprovou uma interrupção do DISM em uma topologia virtual controlada. A homologação da primeira escrita, da configuração Legacy e do boot físico até OOBE permanece pendente.
+
+A opção **Revalidar com UAC** é uma pré-verificação elevada de leitura. Ela requer desktop e auxiliar sob a mesma versão em Arquivos de Programas, com arquivos e diretórios protegidos por ACL. O auxiliar verifica também o local da recuperação ativa via ReAgentC e recusa evidência inconclusiva. A versão instalada por usuário em LocalAppData oferece a pré-verificação comum. Elevação e boot físico exigem validações próprias.
+
+Para gerar o pacote win-x64 a partir de uma árvore limpa, execute scripts/Publish-Desktop.ps1. A pasta da publicação contém o Desktop, o subdiretório Executor e build-manifest.json com versão, commit e hashes.

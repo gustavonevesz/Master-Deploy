@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -100,17 +99,7 @@ internal static partial class LabHost
 
     private static string VerifyBootImage(FileStream image, long capacity)
     {
-        // The lab creates a standalone QCOW2 v3 image with no backing file or external data file.
-        Span<byte> header = stackalloc byte[104];
-        image.ReadExactly(header);
-        const ulong externalDataFile = 1UL << 2;
-        if (BinaryPrimitives.ReadUInt32BigEndian(header) != 0x514649fb ||
-            BinaryPrimitives.ReadUInt32BigEndian(header[4..]) != 3 ||
-            BinaryPrimitives.ReadUInt64BigEndian(header[8..]) != 0 ||
-            BinaryPrimitives.ReadUInt64BigEndian(header[24..]) != (ulong)capacity ||
-            (BinaryPrimitives.ReadUInt64BigEndian(header[72..]) & externalDataFile) != 0)
-            throw new IOException("O laboratório requer uma imagem QCOW2 autônoma com a capacidade prevista.");
-        image.Position = 0;
+        MasterDeploy.Application.LegacyImageSpec.ValidateStandaloneImage(image, capacity);
         return Convert.ToHexString(SHA256.HashData(image));
     }
 }

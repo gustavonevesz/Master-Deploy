@@ -387,8 +387,11 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token), cancellation.Token);
             SetImageStatus(imagePreparation.Error is { } failure
                 ? $"{imagePreparation.State}. {failure}"
-                : clone ? "Preparação e transferência virtual concluídas. As capturas de boot estão no relatório."
-                : "Imagem preparada e validada. O caminho está no relatório.");
+                : imagePreparation.Reused
+                    ? clone ? "Imagem mestre reutilizada. A cópia e as capturas de boot estão no relatório."
+                        : "Imagem mestre reutilizada. O caminho e o SHA-256 estão no relatório."
+                    : clone ? "Preparação e transferência virtual concluídas. As capturas de boot estão no relatório."
+                        : "Imagem preparada e validada. O caminho está no relatório.");
         }
         catch (OperationCanceledException) { SetImageStatus("Preparação cancelada."); }
         catch (Exception error) { SetImageStatus(error.Message); }

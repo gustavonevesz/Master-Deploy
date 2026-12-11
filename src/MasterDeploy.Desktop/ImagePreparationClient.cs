@@ -9,7 +9,7 @@ using MasterDeploy.Application;
 namespace MasterDeploy.Desktop;
 
 internal sealed record ImagePreparation(string Directory, string State, string? PreparedImage, string? VirtualClone,
-    string? BootCaptures, string? Error);
+    string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null);
 
 internal static class ImagePreparationClient
 {
@@ -19,7 +19,7 @@ internal static class ImagePreparationClient
     internal static void RecoverInterrupted(string? runRoot = null)
     {
         runRoot ??= RunRoot;
-        if (!Directory.Exists(runRoot))
+        if (!Directory.Exists(runRoot) || File.GetAttributes(runRoot).HasFlag(FileAttributes.ReparsePoint))
             return;
         foreach (var directory in Directory.EnumerateDirectories(runRoot))
         {
@@ -32,7 +32,7 @@ internal static class ImagePreparationClient
             if (run is not { State: "Em execução" } ||
                 !string.Equals(run.Directory, directory, StringComparison.OrdinalIgnoreCase))
                 continue;
-            run = run with { State = "Interrompida", Error = "A aplicação encerrou antes de concluir a operação. Refaça a preparação." };
+            run = run with { State = "Interrompida", Error = "A aplicação encerrou antes de concluir a operação. Reinicie pelo botão Preparar imagem." };
             try { Clean(run); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -47,37 +47,59 @@ internal static class ImagePreparationClient
     {
         var spec = new LegacyImageSpec(geometry, source.Edition.Index, source.Sha256);
         spec.Validate();
-        var parent = Path.GetPathRoot(RunRoot)!;
-        ValidateFreeSpace(new DriveInfo(parent).AvailableFreeSpace, source.Bytes, validateClone);
 
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
         VerifyEngine(engine);
         var runner = Path.Combine(engine, "Runner", "MasterDeploy.StorageLab.exe");
         var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
+        Directory.CreateDirectory(RunRoot);
+        RequireLocalEntry(RunRoot);
         var root = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
         return await RunWorkflowAsync(source, spec, validateClone, runner, qemu, root, HasWhpx(),
-            ExecuteAsync, progress, token).ConfigureAwait(false);
+            ExecuteAsync, progress, token, RunRoot, reused =>
+            {
+                long free = new DriveInfo(Path.GetPathRoot(RunRoot)!).AvailableFreeSpace;
+                if (!reused || validateClone)
+                    ValidateFreeSpace(free, source.Bytes, validateClone && !reused);
+            }).ConfigureAwait(false);
     }
 
     internal static async Task<ImagePreparation> RunWorkflowAsync(DeploymentSource source, LegacyImageSpec spec,
         bool validateClone, string runner, string qemu, string root, bool whpx,
         Func<string, string, string[], IProgress<string>, CancellationToken, Task<string>> execute,
-        IProgress<string> progress, CancellationToken token)
+        IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<bool>? checkSpace = null)
     {
         var run = new ImagePreparation(root, "Em execução", null, null, null, null);
         Save(run);
         try
         {
-            var output = await execute(runner, root,
-                [whpx ? "legacy-whpx" : "legacy", qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256],
-                progress, token).ConfigureAwait(false);
-            var prepared = ReadResult(output, root);
-            run = run with { PreparedImage = prepared };
+            using var master = cacheRoot is null ? null : await FindMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
+            checkSpace?.Invoke(master is not null);
+            string prepared;
+            if (master is not null)
+            {
+                prepared = master.Directory;
+                run = run with { PreparedImage = prepared, Reused = true, MasterSha256 = master.Sha256 };
+                progress.Report("Imagem mestre verificada e reutilizada.");
+            }
+            else
+            {
+                var output = await execute(runner, root,
+                    [whpx ? "legacy-whpx" : "legacy", qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256],
+                    progress, token).ConfigureAwait(false);
+                prepared = ReadResult(output, root);
+                run = run with { PreparedImage = prepared };
+            }
             Save(run);
+            if (master is null)
+            {
+                string file = Path.Combine(prepared, "target.qcow2");
+                File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+            }
             if (validateClone)
             {
                 progress.Report("Transferindo para outro disco virtual…");
-                output = await execute(runner, root,
+                var output = await execute(runner, root,
                     [whpx ? "clone-whpx" : "clone", qemu, source.Path, root, prepared], progress, token).ConfigureAwait(false);
                 var clone = ReadResult(output, root);
                 run = run with { VirtualClone = clone };
@@ -108,6 +130,91 @@ internal static class ImagePreparationClient
             Save(run);
         }
         return run;
+    }
+
+    private sealed record MasterImage(string Directory, string Sha256, FileStream Image, FileStream Report) : IDisposable
+    {
+        public void Dispose()
+        {
+            Image.Dispose();
+            Report.Dispose();
+        }
+    }
+
+    private static async Task<MasterImage?> FindMasterAsync(string cacheRoot, string current, LegacyImageSpec spec,
+        IProgress<string> progress, CancellationToken token)
+    {
+        spec.Validate();
+        RequireLocalEntry(cacheRoot);
+        Exception? verificationFailure = null;
+        foreach (var session in Directory.EnumerateDirectories(cacheRoot).OrderByDescending(Directory.GetLastWriteTimeUtc))
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.Equals(session, current, StringComparison.OrdinalIgnoreCase))
+                continue;
+            FileStream? image = null, report = null;
+            bool ownedPreparation = false;
+            try
+            {
+                RequireLocalEntry(session);
+                var operationFile = Path.Combine(session, "operation.json");
+                RequireLocalEntry(operationFile);
+                var operation = JsonSerializer.Deserialize<ImagePreparation>(await File.ReadAllTextAsync(operationFile, token).ConfigureAwait(false));
+                if (operation?.PreparedImage is not { } folder ||
+                    !string.Equals(operation.Directory, session, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(Path.GetDirectoryName(Path.GetFullPath(folder)), session, StringComparison.OrdinalIgnoreCase) ||
+                    !Path.GetFileName(folder).StartsWith("run-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                folder = Path.GetFullPath(folder);
+                ownedPreparation = true;
+                RequireLocalEntry(folder);
+                var reportFile = Path.Combine(folder, "relatorio.json");
+                RequireLocalEntry(reportFile);
+                report = File.OpenRead(reportFile);
+                using var json = await JsonDocument.ParseAsync(report, cancellationToken: token).ConfigureAwait(false);
+                var data = json.RootElement;
+                if (data.GetProperty("Mode").GetString() != "legacy" ||
+                    !data.GetProperty("Success").GetBoolean() || !data.GetProperty("LayoutVerified").GetBoolean() ||
+                    data.GetProperty("VirtualBytes").GetInt64() != spec.Geometry.Bytes ||
+                    data.GetProperty("ImageIndex").GetInt32() != spec.ImageIndex ||
+                    !string.Equals(data.GetProperty("IsoSha256").GetString(), spec.IsoSha256, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var expected = data.GetProperty("Disks").EnumerateArray()
+                    .Single(disk => disk.GetProperty("File").GetString() == "target.qcow2").GetProperty("AfterSha256").GetString();
+                var file = Path.Combine(folder, "target.qcow2");
+                RequireLocalEntry(file);
+                image = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+                LegacyImageSpec.ValidateStandaloneImage(image, spec.Geometry.Bytes);
+                progress.Report("Conferindo o SHA-256 da imagem mestre…");
+                var hash = Convert.ToHexString(await SHA256.HashDataAsync(image, token).ConfigureAwait(false));
+                if (!string.Equals(hash, expected, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("A imagem mestre diverge do SHA-256 registrado.");
+                File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+                var master = new MasterImage(folder, hash, image, report);
+                image = report = null;
+                return master;
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
+                InvalidOperationException or KeyNotFoundException or ArgumentException or FormatException)
+            {
+                if (ownedPreparation)
+                    verificationFailure ??= error;
+            }
+            finally
+            {
+                image?.Dispose();
+                report?.Dispose();
+            }
+        }
+        if (verificationFailure is not null)
+            throw new IOException($"A verificação da imagem anterior foi interrompida. {verificationFailure.Message}", verificationFailure);
+        return null;
+    }
+
+    private static void RequireLocalEntry(string path)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("O armazenamento de imagens redirecionado foi recusado.");
     }
 
     internal static void ValidateFreeSpace(long free, long isoBytes, bool clone)

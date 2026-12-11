@@ -1,4 +1,5 @@
-﻿using MasterDeploy.Domain;
+using System.Buffers.Binary;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.Application;
 
@@ -22,6 +23,20 @@ public sealed record LegacyImageSpec(DiskGeometry Geometry, int ImageIndex, stri
         Geometry.ValidateLegacy();
         if (ImageIndex <= 0 || IsoSha256 is not { Length: 64 } || !IsoSha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("A identificação da ISO e o índice do Windows são obrigatórios.");
+    }
+
+    public static void ValidateStandaloneImage(Stream image, long capacity)
+    {
+        Span<byte> header = stackalloc byte[104];
+        image.ReadExactly(header);
+        const ulong externalDataFile = 1UL << 2;
+        if (BinaryPrimitives.ReadUInt32BigEndian(header) != 0x514649fb ||
+            BinaryPrimitives.ReadUInt32BigEndian(header[4..]) != 3 ||
+            BinaryPrimitives.ReadUInt64BigEndian(header[8..]) != 0 ||
+            BinaryPrimitives.ReadUInt64BigEndian(header[24..]) != (ulong)capacity ||
+            (BinaryPrimitives.ReadUInt64BigEndian(header[72..]) & externalDataFile) != 0)
+            throw new IOException("O motor requer uma imagem QCOW2 autônoma com a capacidade prevista.");
+        image.Position = 0;
     }
 
     public static long RequiredTemporaryBytes(long isoBytes, bool includeClone)

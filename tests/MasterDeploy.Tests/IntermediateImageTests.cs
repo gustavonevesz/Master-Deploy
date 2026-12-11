@@ -130,7 +130,13 @@ public sealed class IntermediateImageTests
             Assert.False(File.Exists(Path.Combine(root.FullName, $"run-{commands.Count}", "lab-control.iso")));
             Assert.DoesNotContain(commands, command => command.StartsWith("boot", StringComparison.Ordinal));
         }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            var master = Path.Combine(root.FullName, "run-1", "target.qcow2");
+            if (File.Exists(master))
+                File.SetAttributes(master, FileAttributes.Normal);
+            root.Delete(recursive: true);
+        }
     }
 
     [Fact]
@@ -173,6 +179,85 @@ public sealed class IntermediateImageTests
             _ => seal with { ImageSha256 = new string('E', 64) }
         };
         Assert.Throws<InvalidDataException>(() => seal.Validate(Source, Geometry, prepared));
+    }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("clone-failure")]
+    [InlineData("corrupt")]
+    [InlineData("wrong-iso")]
+    [InlineData("wrong-capacity")]
+    [InlineData("wrong-index")]
+    [InlineData("backing-file")]
+    public async Task ReusesOnlyAnIntactCompatibleMaster(string scenario)
+    {
+        var cache = Directory.CreateTempSubdirectory("md-master-");
+        string? path = null;
+        try
+        {
+            var spec = new LegacyImageSpec(Geometry, Source.Edition.Index, Source.Sha256);
+            var owner = cache.CreateSubdirectory("owner");
+            var prepared = owner.CreateSubdirectory("run-image");
+            var current = cache.CreateSubdirectory("current");
+            path = Path.Combine(prepared.FullName, "target.qcow2");
+            byte[] header = new byte[104];
+            "QFI"u8.CopyTo(header);
+            header[3] = 0xfb;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(24), Geometry.Bytes);
+            if (scenario == "backing-file")
+                header[15] = 1;
+            string hash = Convert.ToHexString(SHA256.HashData(header));
+            if (scenario == "corrupt")
+                header[^1] ^= 1;
+            File.WriteAllBytes(path, header);
+            File.WriteAllText(Path.Combine(owner.FullName, "operation.json"),
+                JsonSerializer.Serialize(new { Directory = owner.FullName, State = "Preparação concluída", PreparedImage = prepared.FullName }));
+            File.WriteAllText(Path.Combine(prepared.FullName, "relatorio.json"), JsonSerializer.Serialize(new
+            {
+                Mode = "legacy", Success = true, LayoutVerified = true,
+                VirtualBytes = scenario == "wrong-capacity" ? Geometry.Bytes + 512 : Geometry.Bytes,
+                ImageIndex = scenario == "wrong-index" ? spec.ImageIndex + 1 : spec.ImageIndex,
+                IsoSha256 = scenario == "wrong-iso" ? new string('F', 64) : spec.IsoSha256,
+                Disks = new[] { new { File = "target.qcow2", AfterSha256 = hash } }
+            }));
+
+            var commands = new List<string>();
+            bool? reusedForBudget = null;
+            bool clone = scenario == "clone-failure";
+            var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, clone, "fake-runner", "fake-qemu",
+                current.FullName, false, (_, _, args, _, _) =>
+                {
+                    commands.Add(args[0]);
+                    throw new IOException("Execução interrompida pelo teste.");
+                }, new Progress<string>(), CancellationToken.None, cache.FullName, reused => reusedForBudget = reused);
+
+            Assert.Equal(scenario == "valid" || clone, result.Reused);
+            bool verificationFailed = scenario is "corrupt" or "backing-file";
+            Assert.Equal(verificationFailed ? null : (bool?)result.Reused, reusedForBudget);
+            Assert.Equal(header, File.ReadAllBytes(path));
+            if (result.Reused)
+            {
+                Assert.Equal(clone ? new[] { "clone" } : Array.Empty<string>(), commands);
+                Assert.Equal(clone ? "Falha" : "Preparação concluída", result.State);
+                Assert.Equal(prepared.FullName, result.PreparedImage);
+                Assert.Equal(hash, result.MasterSha256);
+                Assert.True(File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly));
+            }
+            else
+            {
+                Assert.Equal(verificationFailed ? Array.Empty<string>() : new[] { "legacy" }, commands);
+                if (verificationFailed)
+                    Assert.Contains("verificação da imagem anterior", result.Error);
+                Assert.Null(result.PreparedImage);
+            }
+        }
+        finally
+        {
+            if (path is not null && File.Exists(path))
+                File.SetAttributes(path, FileAttributes.Normal);
+            cache.Delete(recursive: true);
+        }
     }
 
     private static void Copy(byte[] data, ISectorDestination disk, Action intent, CancellationToken cancellationToken = default) =>

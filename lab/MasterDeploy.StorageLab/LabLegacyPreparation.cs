@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using MasterDeploy.Application;
 
 namespace MasterDeploy.StorageLab;
@@ -34,25 +37,51 @@ internal static partial class LabHost
             .Sum(range => range.GetProperty("length").GetInt64());
         if (destinationDrive.AvailableFreeSpace < checked(estimate + (4L << 30)))
             throw new IOException("Espaço temporário insuficiente para exportar os setores.");
+        bool createdImage = false, createdSeal = false;
         try
         {
-            await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "raw", "-S", "4k", source, destination]);
+            using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                createdImage = true;
+                const uint setSparse = 0x000900c4;
+                if (!DeviceIoControl(output.SafeFileHandle, setSparse, 0, 0, 0, 0, out _, 0))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Não foi possível criar um RAW esparso no NTFS.");
+                output.SetLength(bytes);
+            }
+
+            Console.WriteLine("MD|stage|Exportando setores para RAW esparso");
+            // The newly created NTFS sparse ranges read as zeros. QEMU can skip fully zero regions.
+            await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "raw", "-n", "--target-is-zero",
+                "-S", "4k", source, destination]);
             using var raw = File.OpenRead(destination);
             if (raw.Length != bytes)
                 throw new InvalidDataException("O RAW exportado tem capacidade diferente da validada.");
+            Console.WriteLine("MD|stage|Comparando os setores do RAW com a origem");
             await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "raw", source, destination]);
+            Console.WriteLine("MD|stage|Calculando o SHA-256 dos setores exportados");
             var metadata = new SectorImageSeal(raw.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
                 hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw");
-            await File.WriteAllTextAsync(seal, System.Text.Json.JsonSerializer.Serialize(metadata));
+            await using (var output = new FileStream(seal, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                createdSeal = true;
+                await System.Text.Json.JsonSerializer.SerializeAsync(output, metadata);
+            }
             Console.WriteLine($"MD|raw|{destination}");
         }
         catch
         {
-            File.Delete(seal);
-            File.Delete(destination);
+            if (createdSeal)
+                File.Delete(seal);
+            if (createdImage)
+                File.Delete(destination);
             throw;
         }
     }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(SafeFileHandle file, uint operation, nint input, uint inputBytes,
+        nint output, uint outputBytes, out uint returned, nint overlapped);
 
     private static async Task VerifyLegacyLayoutAsync(string emulator, string disk, LegacyImageSpec spec, string run)
     {

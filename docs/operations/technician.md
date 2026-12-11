@@ -12,13 +12,13 @@ Em **Opções avançadas**, é possível trocar a modalidade, injetar falha, ver
 
 Use **Baixar relatório JSON** para salvar um arquivo com inventário, partições, estado da última pré-verificação, ocorrências, falhas, opção de ISO e histórico simulado. O esquema 3 inclui os eventos recentes do armazenamento e todo o histórico simulado local. Em **Diagnóstico e histórico**, consulte o resumo ou faça uma pré-verificação manual. Revise os dados do dispositivo antes de compartilhar o arquivo.
 
-## Distribuição de desenvolvimento
+## Distribuição portátil de desenvolvimento
 
 ```powershell
 dotnet publish src/MasterDeploy.Desktop -c Release -r win-x64 --self-contained true -p:NuGetLockFilePath=obj/packages.publish.lock.json -o artifacts/win-x64
 ```
 
-Copie a pasta publicada para um percurso local gravável para a equipe de distribuição e execute `MasterDeploy.Desktop.exe` sem elevação. Para atualizar a cópia portátil, encerre a aplicação antes de substituir a pasta do programa. Para removê-la, encerre e remova a pasta publicada. O histórico do perfil é separado dos binários. Preserve ou remova esse histórico conforme a política aplicável. Assinatura corporativa, instalador e desinstalação gerenciada são itens da fase de distribuição.
+Copie a pasta publicada para um percurso local gravável para a equipe de distribuição e execute `MasterDeploy.Desktop.exe` sem elevação. Para atualizar a cópia portátil, encerre a aplicação antes de substituir a pasta do programa. Para removê-la, encerre e remova a pasta publicada. O histórico do perfil é separado dos binários. Preserve ou remova esse histórico conforme a política aplicável. A instalação protegida está descrita abaixo. Assinatura corporativa e desinstalação gerenciada permanecem pendentes.
 
 ## Pré-verificação do perfil Windows 10 Pro x64, Legacy BIOS/MBR
 
@@ -38,12 +38,12 @@ Execute scripts/Install-Desktop.ps1 com a pasta da publicação produzida por sc
 
 Abra MasterDeploy.Desktop.exe da pasta instalada para testar **Revalidar com UAC**. O aplicativo confere os hashes e a lista de componentes do auxiliar antes de solicitar elevação. O auxiliar repete a verificação e aceita somente o pedido tipado de pré-verificação. A autorização do Windows para essa consulta não habilita a gravação. A integridade verificada é a do pacote local produzido pelo projeto. Assinatura de distribuição permanece pendente.
 
-### Preparação pela interface e publicação 0.1.11
+### Preparação pela interface e publicação
 
 A publicação usa scripts/Publish-Desktop.ps1 com o parâmetro QemuDistribution apontando para a pasta local de uma distribuição Windows x64 do QEMU. A publicação inclui executável, bibliotecas, firmware, motor WinPE e manifesto. O aplicativo carrega os componentes do motor a partir da instalação e confere os hashes antes de usar o QEMU. A ISO local de Windows 10 é uma entrada do operador.
 
 Na tela principal, selecione o SSD reconhecido, Windows 10 e Legacy. Use **Preparar imagem**. A identidade, a capacidade e a geometria do SSD são consultadas somente em leitura. A opção **Validar a cópia e o boot em outra VM** executa a cópia virtual e coleta capturas. A opção **Baixar relatório JSON** informa o diretório da execução, os relatórios e as capturas. Para comparar a própria mídia selecionada, confira a edição e o índice informados pelo programa.
 
-O volume de trabalho é %LOCALAPPDATA%\MasterDeploy\ImageRuns. O espaço inicial exigido para cada cópia é o maior valor entre 16 GiB e três vezes o tamanho da ISO, com reserva adicional de 4 GiB. QCOW2 e o RAW exportado em NTFS usam alocação esparsa. O tamanho lógico corresponde ao SSD e difere do espaço ocupado. A validação em outra VM requer espaço para uma segunda imagem. A imagem aprovada permanece disponível após fechar o programa.
+O volume de trabalho é %LOCALAPPDATA%\MasterDeploy\ImageRuns. O espaço inicial exigido para cada cópia é o maior valor entre 16 GiB e três vezes o tamanho da ISO, com reserva adicional de 4 GiB. QCOW2 e o RAW exportado em NTFS usam alocação esparsa. A exportação cria o RAW vazio e com capacidade exata, compara os setores com a origem e calcula o SHA-256 antes de gerar o selo. O tamanho lógico corresponde ao SSD e difere do espaço ocupado. A validação em outra VM requer espaço para uma segunda imagem. A imagem aprovada permanece disponível após fechar o programa.
 
 O protocolo do auxiliar segue limitado à revalidação administrativa em leitura. O botão **Criar SSD** continua bloqueado. O instalador protegido é o mesmo script de verificação do manifesto, com suporte aos diretórios adicionais do motor. Utilize o local da publicação como origem e preserve a ISO separadamente.

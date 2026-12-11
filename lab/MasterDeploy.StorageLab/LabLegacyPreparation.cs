@@ -41,11 +41,9 @@ internal static partial class LabHost
             if (raw.Length != bytes)
                 throw new InvalidDataException("O RAW exportado tem capacidade diferente da validada.");
             await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "raw", source, destination]);
-            await File.WriteAllTextAsync(seal, System.Text.Json.JsonSerializer.Serialize(new
-            {
-                Bytes = raw.Length, Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
-                ImageSha256 = hash, Format = "raw"
-            }));
+            var metadata = new SectorImageSeal(raw.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
+                hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw");
+            await File.WriteAllTextAsync(seal, System.Text.Json.JsonSerializer.Serialize(metadata));
             Console.WriteLine($"MD|raw|{destination}");
         }
         catch

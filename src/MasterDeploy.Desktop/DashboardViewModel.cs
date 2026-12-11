@@ -108,6 +108,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public ICommand PrepareImage { get; }
     public bool ValidateVirtualClone { get; set; }
     public string ImagePreparationStatus { get; private set; } = "";
+    public string PreparedSourceDescription { get; private set; } = "";
     public ICommand CheckAsAdministrator { get; }
     internal bool IsRefreshing => refreshing;
 
@@ -365,6 +366,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         checkingPhysical = cancellation;
         imagePreparation = null;
+        PreparedSourceDescription = "";
+        Changed(nameof(PreparedSourceDescription));
         Changed(nameof(CanConfigure));
         Changed(nameof(IsBusyOperation));
         try
@@ -378,7 +381,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
             if (revision != storageSession.NotificationRevision)
                 throw new InvalidOperationException("O inventário mudou. Selecione novamente o SSD para gerar a imagem.");
-            SetImageStatus($"{source.Edition.Name} x64 · índice {source.Edition.Index} · {disk.Capacity}");
+            PreparedSourceDescription = $"{source.Edition.Name} x64 · índice {source.Edition.Index} · {disk.Capacity}";
+            Changed(nameof(PreparedSourceDescription));
             var progress = new Progress<string>(SetImageStatus);
             imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token), cancellation.Token);
             SetImageStatus(imagePreparation.Error is { } failure

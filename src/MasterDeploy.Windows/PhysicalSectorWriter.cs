@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -17,14 +17,14 @@ internal static class PhysicalSectorWriter
         throw new InvalidOperationException("A primeira gravação física requer autorização e homologação em estação isolada.");
 
     internal static async Task TransferAsync(PhysicalPlan plan, DiskGeometry geometry, string rawPath,
-        string sha256, CancellationToken token, IProgress<long>? progress = null)
+        SectorImageSeal seal, string authorizedImageSha256, CancellationToken token, IProgress<long>? progress = null)
     {
         DemandAuthorization(); // This gate precedes opening any write handle, locking, dismounting or journaling a write.
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("O executor exige a elevação administrativa.");
         plan.Validate(plan.Id, DateTimeOffset.UtcNow);
-        geometry.ValidateLegacy();
+        seal.Validate(plan.Source, geometry, authorizedImageSha256);
         if (!Path.IsPathFullyQualified(rawPath) || rawPath.StartsWith(@"\\", StringComparison.Ordinal) ||
             !string.Equals(Path.GetExtension(rawPath), ".raw", StringComparison.OrdinalIgnoreCase) ||
             geometry.Bytes != plan.Target.Size)
@@ -60,9 +60,9 @@ internal static class PhysicalSectorWriter
         bool started = false;
         try
         {
-            SectorTransfer.CopyAndVerify(source, geometry.Bytes, geometry.LogicalSector, sha256, destination, () =>
+            SectorTransfer.CopyAndVerify(source, geometry.Bytes, geometry.LogicalSector, seal.Sha256, destination, () =>
             {
-                Record("Intenção de gravação", JsonSerializer.Serialize(new { plan.Target, Geometry = geometry, RawSha256 = sha256 }));
+                Record("Intenção de gravação", JsonSerializer.Serialize(new { plan.Target, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256 }));
                 started = true;
             }, token, progress);
             Record("Gravação persistida e verificada");

@@ -33,3 +33,20 @@ public sealed record LegacyImageSpec(DiskGeometry Geometry, int ImageIndex, stri
         return checked(perImage * (includeClone ? 2 : 1) + (4L << 30));
     }
 }
+
+public sealed record SectorImageSeal(long Bytes, string Sha256, string ImageSha256, string SourceIsoSha256, int ImageIndex,
+    string Format)
+{
+    public void Validate(DeploymentSource source, DiskGeometry geometry, string authorizedImageSha256)
+    {
+        geometry.ValidateLegacy();
+        if (Format != "raw" || Bytes != geometry.Bytes || ImageIndex != source.Edition.Index ||
+            !SameHash(source.Sha256, SourceIsoSha256) || !SameHash(authorizedImageSha256, ImageSha256) ||
+            Sha256 is not { Length: 64 } || !Sha256.All(Uri.IsHexDigit))
+            throw new InvalidDataException("O selo RAW não corresponde à origem, à imagem ou ao SSD autorizados.");
+    }
+
+    private static bool SameHash(string expected, string observed) =>
+        expected is { Length: 64 } && expected.All(Uri.IsHexDigit) &&
+        string.Equals(expected, observed, StringComparison.OrdinalIgnoreCase);
+}

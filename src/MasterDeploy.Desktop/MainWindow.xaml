@@ -173,6 +173,7 @@
             </WrapPanel>
             <CheckBox Content="Validar a cópia e o boot em outra VM" IsChecked="{Binding ValidateVirtualClone}"
                       IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
+            <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding PreparedSourceDescription}" TextWrapping="Wrap" />
             <TextBlock Text="{Binding ImagePreparationStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,4" />
             <TextBlock Text="{Binding PhysicalWriteBlock}" TextWrapping="Wrap" Foreground="{StaticResource SimulationNoticeForeground}" />
             <TextBlock Text="{Binding PhysicalStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,0" />

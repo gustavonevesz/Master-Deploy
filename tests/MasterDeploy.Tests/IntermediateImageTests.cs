@@ -155,6 +155,26 @@ public sealed class IntermediateImageTests
         finally { root.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("format")]
+    [InlineData("capacity")]
+    [InlineData("index")]
+    [InlineData("image")]
+    public void SealMustMatchTheAuthorizedMediaAndCapacity(string altered)
+    {
+        string prepared = new string('C', 64);
+        var seal = new SectorImageSeal(Geometry.Bytes, new string('B', 64), prepared, Source.Sha256, Source.Edition.Index, "raw");
+        seal.Validate(Source, Geometry, prepared);
+        seal = altered switch
+        {
+            "format" => seal with { Format = "qcow2" },
+            "capacity" => seal with { Bytes = Geometry.Bytes - 512 },
+            "index" => seal with { ImageIndex = 1 },
+            _ => seal with { ImageSha256 = new string('E', 64) }
+        };
+        Assert.Throws<InvalidDataException>(() => seal.Validate(Source, Geometry, prepared));
+    }
+
     private static void Copy(byte[] data, ISectorDestination disk, Action intent, CancellationToken cancellationToken = default) =>
         SectorTransfer.CopyAndVerify(new MemoryStream(data), data.Length, 512,
             Convert.ToHexString(SHA256.HashData(data)), disk, intent, cancellationToken);

@@ -223,18 +223,18 @@ public sealed class IntermediateImageTests
             }));
 
             var commands = new List<string>();
-            bool? reusedForBudget = null;
+            int? copiesForBudget = null;
             bool clone = scenario == "clone-failure";
             var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, clone, "fake-runner", "fake-qemu",
                 current.FullName, false, (_, _, args, _, _) =>
                 {
                     commands.Add(args[0]);
                     throw new IOException("Execução interrompida pelo teste.");
-                }, new Progress<string>(), CancellationToken.None, cache.FullName, reused => reusedForBudget = reused);
+                }, new Progress<string>(), CancellationToken.None, cache.FullName, copies => copiesForBudget = copies);
 
             Assert.Equal(scenario == "valid" || clone, result.Reused);
-            bool verificationFailed = scenario is "corrupt" or "backing-file";
-            Assert.Equal(verificationFailed ? null : (bool?)result.Reused, reusedForBudget);
+            bool verificationFailed = scenario is "corrupt" or "backing-file" or "wrong-capacity";
+            Assert.Equal(verificationFailed ? null : (int?)(!result.Reused || clone ? 1 : 0), copiesForBudget);
             Assert.Equal(header, File.ReadAllBytes(path));
             if (result.Reused)
             {
@@ -256,6 +256,100 @@ public sealed class IntermediateImageTests
         {
             if (path is not null && File.Exists(path))
                 File.SetAttributes(path, FileAttributes.Normal);
+            cache.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(120_000_000_000L)]
+    [InlineData(240_000_000_000L)]
+    [InlineData(480_000_000_000L)]
+    [InlineData(500_000_000_000L)]
+    [InlineData(1_000_000_000_000L)]
+    public async Task AdaptsVirtualCapacityFromTheSameGoldenImageWithoutDism(long capacity)
+    {
+        const long sourceCapacity = 480_103_981_056;
+        var origin = Geometry with { Bytes = sourceCapacity };
+        var destination = Geometry with { Bytes = capacity };
+        var layout = new LegacyResizePlan(origin, destination);
+        var parts = PhysicalPlan.PreviewLayout(capacity);
+        var original = PhysicalPlan.PreviewLayout(sourceCapacity);
+        Assert.Equal((parts[1].Size - original[1].Size) / (1L << 20), layout.WindowsDeltaMiB());
+        Assert.Equal(Math.Max(sourceCapacity, capacity), layout.WorkspaceBytes);
+        Assert.Equal(original[0], parts[0]);
+        Assert.Equal(parts[1].Offset + parts[1].Size, parts[2].Offset);
+        Assert.Equal(2L << 30, parts[2].Size);
+        Assert.InRange(capacity - (parts[2].Offset + parts[2].Size), 1L << 20, (2L << 20) - 1);
+
+        var cache = Directory.CreateTempSubdirectory("md-adapt-");
+        string? file = null, derivedFile = null;
+        try
+        {
+            var owner = cache.CreateSubdirectory("source");
+            var master = owner.CreateSubdirectory("run-master");
+            file = Path.Combine(master.FullName, "target.qcow2");
+            byte[] header = new byte[104];
+            "QFI"u8.CopyTo(header);
+            header[3] = 0xfb;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(24), sourceCapacity);
+            File.WriteAllBytes(file, header);
+            string hash = Convert.ToHexString(SHA256.HashData(header));
+            File.WriteAllText(Path.Combine(owner.FullName, "operation.json"),
+                JsonSerializer.Serialize(new { Directory = owner.FullName, PreparedImage = master.FullName }));
+            File.WriteAllText(Path.Combine(master.FullName, "relatorio.json"), JsonSerializer.Serialize(new
+            {
+                Mode = "legacy", Success = true, LayoutVerified = true, VirtualBytes = sourceCapacity,
+                IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index,
+                Disks = new[] { new { File = "target.qcow2", AfterSha256 = hash } }
+            }));
+            var run = cache.CreateSubdirectory("destination");
+            var spec = new LegacyImageSpec(destination, Source.Edition.Index, Source.Sha256);
+            var calls = new List<string>();
+            int copies = -1;
+            var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
+                run.FullName, false, (_, _, args, _, _) =>
+                {
+                    calls.Add(args[0]);
+                    Assert.Equal("adapt", args[0]);
+                    Assert.Equal(master.FullName, args[4]);
+                    Assert.Equal(capacity.ToString(System.Globalization.CultureInfo.InvariantCulture), args[5]);
+                    var derivative = run.CreateSubdirectory("run-derived");
+                    var resizedHeader = (byte[])header.Clone();
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(resizedHeader.AsSpan(24), capacity);
+                    derivedFile = Path.Combine(derivative.FullName, "target.qcow2");
+                    File.WriteAllBytes(derivedFile, resizedHeader);
+                    File.WriteAllText(Path.Combine(derivative.FullName, "relatorio.json"), JsonSerializer.Serialize(new
+                    {
+                        Mode = "legacy", Success = true, LayoutVerified = true, VirtualBytes = capacity,
+                        IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, GoldenSource = new { Sha256 = hash },
+                        Disks = new[] { new { File = "target.qcow2", AfterSha256 = Convert.ToHexString(SHA256.HashData(resizedHeader)) } }
+                    }));
+                    return Task.FromResult($"MD|result|{derivative.FullName}");
+                }, new Progress<string>(), CancellationToken.None, cache.FullName, count => copies = count);
+            Assert.Null(result.Error);
+            Assert.Equal(new[] { "adapt" }, calls);
+            Assert.True(result.Adapted);
+            Assert.Equal(2, copies);
+            Assert.Equal(master.FullName, result.GoldenImage);
+            Assert.NotEqual(master.FullName, result.PreparedImage);
+            Assert.Equal(header, File.ReadAllBytes(file));
+
+            var subsequent = cache.CreateSubdirectory("reuse-derived");
+            var reused = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
+                subsequent.FullName, false, (_, _, args, _, _) => throw new InvalidOperationException(args[0]),
+                new Progress<string>(), CancellationToken.None, cache.FullName, count => Assert.Equal(0, count));
+            Assert.Null(reused.Error);
+            Assert.True(reused.Reused);
+            Assert.Equal(result.PreparedImage, reused.PreparedImage);
+            Assert.Equal(master.FullName, reused.GoldenImage);
+        }
+        finally
+        {
+            if (file is not null && File.Exists(file))
+                File.SetAttributes(file, FileAttributes.Normal);
+            if (derivedFile is not null && File.Exists(derivedFile))
+                File.SetAttributes(derivedFile, FileAttributes.Normal);
             cache.Delete(recursive: true);
         }
     }

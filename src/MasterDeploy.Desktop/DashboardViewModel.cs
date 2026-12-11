@@ -387,6 +387,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token), cancellation.Token);
             SetImageStatus(imagePreparation.Error is { } failure
                 ? $"{imagePreparation.State}. {failure}"
+                : imagePreparation.Adapted
+                    ? "Imagem mestre reutilizada. O layout foi adaptado no ambiente virtual. Consulte o relatório."
                 : imagePreparation.Reused
                     ? clone ? "Imagem mestre reutilizada. A cópia e as capturas de boot estão no relatório."
                         : "Imagem mestre reutilizada. O caminho e o SHA-256 estão no relatório."

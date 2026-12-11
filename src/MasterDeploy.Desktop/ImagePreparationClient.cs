@@ -9,7 +9,7 @@ using MasterDeploy.Application;
 namespace MasterDeploy.Desktop;
 
 internal sealed record ImagePreparation(string Directory, string State, string? PreparedImage, string? VirtualClone,
-    string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null);
+    string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null, string? GoldenImage = null, bool Adapted = false);
 
 internal static class ImagePreparationClient
 {
@@ -56,30 +56,47 @@ internal static class ImagePreparationClient
         RequireLocalEntry(RunRoot);
         var root = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
         return await RunWorkflowAsync(source, spec, validateClone, runner, qemu, root, HasWhpx(),
-            ExecuteAsync, progress, token, RunRoot, reused =>
+            ExecuteAsync, progress, token, RunRoot, copies =>
             {
+                if (copies == 0)
+                    return;
                 long free = new DriveInfo(Path.GetPathRoot(RunRoot)!).AvailableFreeSpace;
-                if (!reused || validateClone)
-                    ValidateFreeSpace(free, source.Bytes, validateClone && !reused);
+                ValidateFreeSpace(free, source.Bytes, copies);
             }).ConfigureAwait(false);
     }
 
     internal static async Task<ImagePreparation> RunWorkflowAsync(DeploymentSource source, LegacyImageSpec spec,
         bool validateClone, string runner, string qemu, string root, bool whpx,
         Func<string, string, string[], IProgress<string>, CancellationToken, Task<string>> execute,
-        IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<bool>? checkSpace = null)
+        IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<int>? checkSpace = null)
     {
         var run = new ImagePreparation(root, "Em execução", null, null, null, null);
         Save(run);
         try
         {
             using var master = cacheRoot is null ? null : await FindMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
-            checkSpace?.Invoke(master is not null);
+            bool adapt = master is not null && master.Bytes != spec.Geometry.Bytes;
+            using var cachedDerivative = adapt && cacheRoot is not null
+                ? await FindMasterAsync(cacheRoot, root, spec, progress, token, master).ConfigureAwait(false) : null;
+            bool resize = adapt && cachedDerivative is null;
+            checkSpace?.Invoke((master is null ? 1 : 0) + (resize ? 2 : 0) + (validateClone ? 1 : 0));
             string prepared;
             if (master is not null)
             {
                 prepared = master.Directory;
-                run = run with { PreparedImage = prepared, Reused = true, MasterSha256 = master.Sha256 };
+                run = run with { GoldenImage = prepared, Reused = true, MasterSha256 = master.Sha256 };
+                if (cachedDerivative is not null)
+                    prepared = cachedDerivative.Directory;
+                else if (resize)
+                {
+                    Save(run);
+                    progress.Report("Adaptando as partições em uma cópia virtual do mestre…");
+                    var output = await execute(runner, root,
+                        [whpx ? "adapt-whpx" : "adapt", qemu, source.Path, root, prepared, Number(spec.Geometry.Bytes),
+                            source.Sha256, Number(spec.ImageIndex)], progress, token).ConfigureAwait(false);
+                    prepared = ReadResult(output, root);
+                }
+                run = run with { PreparedImage = prepared, Adapted = adapt };
                 progress.Report("Imagem mestre verificada e reutilizada.");
             }
             else
@@ -88,7 +105,7 @@ internal static class ImagePreparationClient
                     [whpx ? "legacy-whpx" : "legacy", qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256],
                     progress, token).ConfigureAwait(false);
                 prepared = ReadResult(output, root);
-                run = run with { PreparedImage = prepared };
+                run = run with { PreparedImage = prepared, GoldenImage = prepared };
             }
             Save(run);
             if (master is null)
@@ -132,7 +149,7 @@ internal static class ImagePreparationClient
         return run;
     }
 
-    private sealed record MasterImage(string Directory, string Sha256, FileStream Image, FileStream Report) : IDisposable
+    private sealed record MasterImage(string Directory, string Sha256, long Bytes, FileStream Image, FileStream Report) : IDisposable
     {
         public void Dispose()
         {
@@ -142,7 +159,7 @@ internal static class ImagePreparationClient
     }
 
     private static async Task<MasterImage?> FindMasterAsync(string cacheRoot, string current, LegacyImageSpec spec,
-        IProgress<string> progress, CancellationToken token)
+        IProgress<string> progress, CancellationToken token, MasterImage? golden = null)
     {
         spec.Validate();
         RequireLocalEntry(cacheRoot);
@@ -160,8 +177,12 @@ internal static class ImagePreparationClient
                 var operationFile = Path.Combine(session, "operation.json");
                 RequireLocalEntry(operationFile);
                 var operation = JsonSerializer.Deserialize<ImagePreparation>(await File.ReadAllTextAsync(operationFile, token).ConfigureAwait(false));
-                if (operation?.PreparedImage is not { } folder ||
-                    !string.Equals(operation.Directory, session, StringComparison.OrdinalIgnoreCase) ||
+                if (operation is null)
+                    continue;
+                var recorded = golden is null ? operation.GoldenImage ?? operation.PreparedImage :
+                    operation.Adapted && string.Equals(operation.GoldenImage, golden.Directory, StringComparison.OrdinalIgnoreCase)
+                        ? operation.PreparedImage : null;
+                if (recorded is not { } folder || !string.Equals(operation.Directory, session, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(Path.GetDirectoryName(Path.GetFullPath(folder)), session, StringComparison.OrdinalIgnoreCase) ||
                     !Path.GetFileName(folder).StartsWith("run-", StringComparison.OrdinalIgnoreCase))
                     continue;
@@ -175,22 +196,28 @@ internal static class ImagePreparationClient
                 var data = json.RootElement;
                 if (data.GetProperty("Mode").GetString() != "legacy" ||
                     !data.GetProperty("Success").GetBoolean() || !data.GetProperty("LayoutVerified").GetBoolean() ||
-                    data.GetProperty("VirtualBytes").GetInt64() != spec.Geometry.Bytes ||
                     data.GetProperty("ImageIndex").GetInt32() != spec.ImageIndex ||
                     !string.Equals(data.GetProperty("IsoSha256").GetString(), spec.IsoSha256, StringComparison.OrdinalIgnoreCase))
                     continue;
+                long bytes = data.GetProperty("VirtualBytes").GetInt64();
+                if (golden is not null &&
+                    (bytes != spec.Geometry.Bytes || !data.TryGetProperty("GoldenSource", out var lineage) ||
+                     lineage.ValueKind != JsonValueKind.Object ||
+                     !string.Equals(lineage.GetProperty("Sha256").GetString(), golden.Sha256, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                _ = new LegacyResizePlan(spec.Geometry with { Bytes = bytes }, spec.Geometry).WindowsDeltaMiB();
                 var expected = data.GetProperty("Disks").EnumerateArray()
                     .Single(disk => disk.GetProperty("File").GetString() == "target.qcow2").GetProperty("AfterSha256").GetString();
                 var file = Path.Combine(folder, "target.qcow2");
                 RequireLocalEntry(file);
                 image = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
-                LegacyImageSpec.ValidateStandaloneImage(image, spec.Geometry.Bytes);
-                progress.Report("Conferindo o SHA-256 da imagem mestre…");
+                LegacyImageSpec.ValidateStandaloneImage(image, bytes);
+                progress.Report(golden is null ? "Conferindo o SHA-256 da imagem mestre…" : "Conferindo o SHA-256 da imagem já adaptada…");
                 var hash = Convert.ToHexString(await SHA256.HashDataAsync(image, token).ConfigureAwait(false));
                 if (!string.Equals(hash, expected, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("A imagem mestre diverge do SHA-256 registrado.");
                 File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
-                var master = new MasterImage(folder, hash, image, report);
+                var master = new MasterImage(folder, hash, bytes, image, report);
                 image = report = null;
                 return master;
             }
@@ -206,7 +233,7 @@ internal static class ImagePreparationClient
                 report?.Dispose();
             }
         }
-        if (verificationFailure is not null)
+        if (golden is null && verificationFailure is not null)
             throw new IOException($"A verificação da imagem anterior foi interrompida. {verificationFailure.Message}", verificationFailure);
         return null;
     }
@@ -217,9 +244,13 @@ internal static class ImagePreparationClient
             throw new IOException("O armazenamento de imagens redirecionado foi recusado.");
     }
 
-    internal static void ValidateFreeSpace(long free, long isoBytes, bool clone)
+    internal static void ValidateFreeSpace(long free, long isoBytes, bool clone) =>
+        ValidateFreeSpace(free, isoBytes, clone ? 2 : 1);
+
+    private static void ValidateFreeSpace(long free, long isoBytes, int copies)
     {
-        var required = LegacyImageSpec.RequiredTemporaryBytes(isoBytes, clone);
+        const long reserve = 4L << 30;
+        var required = checked((LegacyImageSpec.RequiredTemporaryBytes(isoBytes, false) - reserve) * copies + reserve);
         if (free < required)
             throw new IOException($"Espaço temporário insuficiente. Reserve {required / 1073741824d:N1} GiB no volume de trabalho.");
     }
@@ -302,6 +333,8 @@ internal static class ImagePreparationClient
                 var guest = line[9..];
                 if (guest == "DEPLOY:partitions-start")
                     progress.Report("Criando e formatando partições no disco virtual…");
+                else if (guest == "DEPLOY:adapt-layout-start")
+                    progress.Report("Redimensionando o NTFS e recriando a recuperação na cópia virtual…");
                 else if (guest == "DEPLOY:apply-start")
                     progress.Report("Aplicando Windows pelo DISM…");
                 else if (guest.StartsWith("DEPLOY:apply-percent ", StringComparison.Ordinal))
@@ -369,7 +402,7 @@ internal static class ImagePreparationClient
         {
             if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
                 throw new IOException("A pasta de uma execução foi redirecionada.");
-            foreach (var name in new[] { "lab-control.iso", "trace.raw", "expected-prefix.raw", "expected-partial.qcow2" })
+            foreach (var name in new[] { "lab-control.iso", "trace.raw", "expected-prefix.raw", "expected-partial.qcow2", "flattened.qcow2" })
                 File.Delete(Path.Combine(directory, name));
             if (!string.Equals(directory, run.PreparedImage, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(directory, run.VirtualClone, StringComparison.OrdinalIgnoreCase))

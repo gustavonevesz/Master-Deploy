@@ -83,7 +83,7 @@ internal static partial class LabHost
     private static extern bool DeviceIoControl(SafeFileHandle file, uint operation, nint input, uint inputBytes,
         nint output, uint outputBytes, out uint returned, nint overlapped);
 
-    private static async Task VerifyLegacyLayoutAsync(string emulator, string disk, LegacyImageSpec spec, string run)
+    private static async Task VerifyLegacyLayoutAsync(string emulator, string disk, LegacyImageSpec spec, string run, bool requireRecoveryType = false)
     {
         spec.Validate();
         var mbrPath = Path.Combine(run, "mbr.bin");
@@ -96,6 +96,8 @@ internal static partial class LabHost
             var expected = spec.Layout[index];
             int entry = 446 + 16 * index;
             int type = mbr[entry + 4];
+            if (requireRecoveryType && index == 2 && type != 0x27)
+                throw new InvalidDataException("A partição adaptada não está marcada como recuperação.");
             uint offset = BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(entry + 8, 4));
             uint length = BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(entry + 12, 4));
             if (mbr[entry] != (index == 0 ? 0x80 : 0) || (type != 7 && (index != 2 || type != 0x27)) ||

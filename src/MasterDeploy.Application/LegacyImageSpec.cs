@@ -49,6 +49,20 @@ public sealed record LegacyImageSpec(DiskGeometry Geometry, int ImageIndex, stri
     }
 }
 
+public sealed record LegacyResizePlan(DiskGeometry Master, DiskGeometry Target)
+{
+    public long WorkspaceBytes => Math.Max(Master.Bytes, Target.Bytes);
+
+    public long WindowsDeltaMiB()
+    {
+        Master.ValidateLegacy();
+        Target.ValidateLegacy();
+        var before = PhysicalPlan.PreviewLayout(Master.Bytes);
+        var after = PhysicalPlan.PreviewLayout(Target.Bytes);
+        return (after[1].Size - before[1].Size) >> 20;
+    }
+}
+
 public sealed record SectorImageSeal(long Bytes, string Sha256, string ImageSha256, string SourceIsoSha256, int ImageIndex,
     string Format)
 {

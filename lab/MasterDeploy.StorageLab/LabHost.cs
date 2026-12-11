@@ -10,7 +10,8 @@ namespace MasterDeploy.StorageLab;
 internal static partial class LabHost
 {
     internal static async Task<string> RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
-        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null, LegacyImageSpec? legacy = null, bool useWhpx = false)
+        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null, LegacyImageSpec? legacy = null, bool useWhpx = false,
+        AdaptationSource? adaptation = null)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         iso = RequireLocalFile(iso, ".iso");
@@ -26,7 +27,10 @@ internal static partial class LabHost
         var spareName = clone is null ? "spare.raw" : "spare.qcow2";
         string protectedDisk = PathInRun("protected.raw"), targetDisk = PathInRun(targetName), spareDisk = PathInRun(spareName);
         CreateDisk(protectedDisk, 1);
-        if (usesQcow)
+        if (adaptation is not null)
+            await ImageToolAsync(emulator, ["create", "-f", "qcow2", "-F", "qcow2", "-b", adaptation.File,
+                targetDisk, adaptation.Plan.WorkspaceBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        else if (usesQcow)
             await CreateDeployDiskAsync(emulator, targetDisk, capacity);
         else
             CreateDisk(targetDisk, 2);
@@ -46,6 +50,8 @@ internal static partial class LabHost
             guestCommand = $"{(clone.Swap ? "guest-clone-swap" : "guest-clone")} {capacity}";
         if (legacy is not null)
             guestCommand = $"guest-legacy {legacy.ImageIndex} {capacity}";
+        if (adaptation is not null)
+            guestCommand = $"guest-adapt {adaptation.Plan.Master.Bytes} {capacity}";
         Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage,
             clone is null ? null : JsonSerializer.Serialize(clone.Ranges));
         var traceDisk = PathInRun("trace.raw");
@@ -98,7 +104,7 @@ internal static partial class LabHost
         {
             await monitor.ConnectAsync();
             Task CaptureStatus() => monitor.ExecuteAsync("screendump", new { filename = "boot-status.ppm" });
-            if (deploying)
+            if (deploying && adaptation is null)
             {
                 await WaitForGuestAsync(process, traceDisk, "DEPLOY:apply-start", TimeSpan.FromMinutes(12), CaptureStatus, artifacts);
                 Console.WriteLine("O DISM iniciou a aplicação da imagem na VM.");
@@ -118,7 +124,8 @@ internal static partial class LabHost
             var completion = !deploying ? "LAB:pass" : swapDuringApply ? "DEPLOY:swap-stopped" : "DEPLOY:prepared";
             if (clone is not null)
                 completion = clone.Swap ? "CLONE:swap-verified" : "CLONE:copied";
-            var completionTimeout = clone is { Swap: false } ? TimeSpan.FromHours(1)
+            var completionTimeout = adaptation is not null ? TimeSpan.FromMinutes(25)
+                : clone is { Swap: false } ? TimeSpan.FromHours(1)
                 : useWinPeImage ? TimeSpan.FromMinutes(20)
                 : deploying && !swapDuringApply ? TimeSpan.FromHours(2) : TimeSpan.FromMinutes(2);
             await WaitForGuestAsync(process, traceDisk, completion, completionTimeout, CaptureStatus, artifacts);
@@ -155,6 +162,18 @@ internal static partial class LabHost
         await File.WriteAllTextAsync(PathInRun("guest-stderr.log"), ReadGuestLog(traceDisk, "GUEST.LOG.ERR"));
         var errors = await stderr;
         await File.WriteAllTextAsync(PathInRun("qemu-stderr.log"), errors);
+        if (guestPassed && adaptation is not null)
+        {
+            try
+            {
+                await FinishAdaptationAsync(emulator, targetDisk, legacy!, run, adaptation);
+            }
+            catch (Exception error)
+            {
+                guestPassed = false;
+                failure = error.Message;
+            }
+        }
         var after = diskFiles.Select(Hash).ToArray();
         var reportDisks = diskFiles.Select((file, index) => new
         {
@@ -194,7 +213,10 @@ internal static partial class LabHost
                 failure = error.Message;
             }
         }
-        string[] markers = clone is null ? Evidence(deploying, swapDuringApply, copyImage)
+        string[] markers = adaptation is not null
+            ? ["LAB:system-blocked", "DEPLOY:adapt-layout-exit 0", "DEPLOY:bcdboot-exit 0", "DEPLOY:bootsect-exit 0",
+                "DEPLOY:recovery-exit 0", "DEPLOY:recovery-type-exit 0", "DEPLOY:prepared"]
+            : clone is null ? Evidence(deploying, swapDuringApply, copyImage)
             : clone.Swap ? ["LAB:system-blocked", "CLONE:prefix-written", "LAB:clone-interrupted-blocked",
                 "LAB:replacement-blocked", "CLONE:swap-verified"]
             : ["LAB:system-blocked", "CLONE:copied"];
@@ -208,6 +230,7 @@ internal static partial class LabHost
                 : legacy is not null ? "legacy" : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
             VirtualBytes = usesQcow ? capacity : LabGuest.DiskBytes, LayoutVerified = layoutVerified,
             ImageIndex = imageIndex, IsoSha256 = legacy?.IsoSha256 ?? (deploying ? Hash(iso) : null),
+            GoldenSource = adaptation is null ? null : new { adaptation.Sha256, VirtualBytes = adaptation.Plan.Master.Bytes },
             Source = clone is null ? null : new
             {
                 clone.File, clone.Sha256, SectorBytes = CloneSource.SectorBytes, VirtualBytes = clone.Bytes,

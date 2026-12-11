@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
 using MasterDeploy.Application;
@@ -62,6 +63,44 @@ public static class PhysicalProtocol
                 throw new InvalidOperationException("A publicação do auxiliar contém um subdiretório inesperado.");
             RequireSafeEntry(file, file.GetAccessControl());
         }
+        var manifest = new FileInfo(Path.Combine(directory, "build-manifest.json"));
+        RequireSafeEntry(manifest, manifest.GetAccessControl());
+        VerifyHelperComponents(directory, manifest.FullName);
+    }
+
+    internal static void VerifyHelperComponents(string release, string manifestPath)
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        var data = manifest.RootElement;
+        var version = data.GetProperty("Version").GetString();
+        var commit = data.GetProperty("SourceCommit").GetString();
+        if (version != Path.GetFileName(release) || commit is not { Length: 40 } ||
+            !commit.All(Uri.IsHexDigit) || data.GetProperty("Runtime").GetString() != "win-x64")
+            throw new InvalidDataException("O manifesto não corresponde à instalação.");
+        var helper = Path.Combine(release, HelperDirectory);
+        string prefix = HelperDirectory + "/";
+        var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in data.GetProperty("Components").EnumerateArray())
+        {
+            var path = entry.GetProperty("Path").GetString();
+            if (path?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) != true)
+                continue;
+            var name = path[prefix.Length..];
+            if (name.Length == 0 || name.EndsWith('.') ||
+                name.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_')) ||
+                !expected.Add(name))
+                throw new InvalidDataException("O manifesto contém um nome inválido de componente privilegiado.");
+            using var file = File.OpenRead(Path.Combine(helper, name));
+            var hash = Convert.ToHexString(SHA256.HashData(file));
+            if (file.Length != entry.GetProperty("Bytes").GetInt64() ||
+                !string.Equals(hash, entry.GetProperty("Sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"O componente privilegiado {name} diverge do manifesto.");
+        }
+        if (!expected.Contains(HelperName) || !expected.SetEquals(Directory.EnumerateFiles(helper).Select(Path.GetFileName)!))
+            throw new InvalidDataException("A lista de componentes privilegiados diverge da publicação.");
+        var program = FileVersionInfo.GetVersionInfo(Path.Combine(helper, HelperName));
+        if (program.ProductVersion != $"{version}+{commit}")
+            throw new InvalidDataException("A versão do executável auxiliar diverge do manifesto.");
     }
 
     private static void RequireSafeEntry(FileSystemInfo entry, System.Security.AccessControl.FileSystemSecurity security)

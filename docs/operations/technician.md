@@ -31,3 +31,9 @@ O JSON reúne as evidências da consulta e o resultado da última pré-verifica�
 A opção **Revalidar com UAC** é uma pré-verificação elevada de leitura. Ela requer desktop e auxiliar sob a mesma versão em Arquivos de Programas, com arquivos e diretórios protegidos por ACL. O auxiliar verifica também o local da recuperação ativa via ReAgentC e recusa evidência inconclusiva. A versão instalada por usuário em LocalAppData oferece a pré-verificação comum. Elevação e boot físico exigem validações próprias.
 
 Para gerar o pacote win-x64 a partir de uma árvore limpa, execute scripts/Publish-Desktop.ps1. A pasta da publicação contém o Desktop, o subdiretório Executor e build-manifest.json com versão, commit e hashes.
+
+### Instalação protegida da revalidação administrativa
+
+Execute scripts/Install-Desktop.ps1 com a pasta da publicação produzida por scripts/Publish-Desktop.ps1. O Windows pede autorização para instalar uma versão nova em Arquivos de Programas. O instalador fixa o SHA-256 do manifesto antes da elevação, confere o tamanho e o hash de cada arquivo em uma área protegida e move o pacote completo para a pasta da versão. Administradores e SYSTEM podem alterar a instalação, e usuários comuns têm leitura e execução.
+
+Abra MasterDeploy.Desktop.exe da pasta instalada para testar **Revalidar com UAC**. O aplicativo confere os hashes e a lista de componentes do auxiliar antes de solicitar elevação. O auxiliar repete a verificação e aceita somente o pedido tipado de pré-verificação. A autorização do Windows para essa consulta não habilita a gravação. A integridade verificada é a do pacote local produzido pelo projeto. Assinatura de distribuição permanece pendente.

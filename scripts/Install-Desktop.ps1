@@ -1,0 +1,119 @@
+param([Parameter(Mandatory)][string]$Publication)
+$ErrorActionPreference = 'Stop'
+$sourcePath = (Resolve-Path -LiteralPath $Publication).ProviderPath
+if ($sourcePath.StartsWith('\\',[StringComparison]::Ordinal)) { throw 'Selecione uma publicação em disco local.' }
+$manifestPath = Join-Path $sourcePath 'build-manifest.json'
+$manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
+
+# Elevate a snapshot of the installer and the expected checksum. The elevated process copies data only.
+$installer = {
+    param([string]$Source, [string]$ManifestHash)
+    $ErrorActionPreference = 'Stop'
+
+    function Require-Directory($Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Diretório inválido: $Path"
+        }
+    }
+    function New-ProtectedAcl {
+        $security = New-Object Security.AccessControl.DirectorySecurity
+        $security.SetAccessRuleProtection($true,$false)
+        $security.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+        foreach ($sid in @('S-1-5-32-544','S-1-5-18','S-1-5-32-545')) {
+            $account = [Security.Principal.SecurityIdentifier]::new($sid)
+            $rights = if ($sid -eq 'S-1-5-32-545') { 'ReadAndExecute' } else { 'FullControl' }
+            $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $account,$rights,'ContainerInherit,ObjectInherit','None','Allow'))
+        }
+        $security
+    }
+    function Require-ProtectedRoot($Path, $Expected) {
+        Require-Directory $Path
+        $actual = Get-Acl -LiteralPath $Path
+        $parts = [Security.AccessControl.AccessControlSections]'Owner,Access'
+        if ($actual.GetSecurityDescriptorSddlForm($parts) -ne $Expected.GetSecurityDescriptorSddlForm($parts)) {
+            throw 'A raiz de instalação já existe com permissões diferentes das esperadas.'
+        }
+    }
+
+    Require-Directory $Source
+    Require-Directory (Join-Path $Source 'Executor')
+    $manifestBytes = [IO.File]::ReadAllBytes((Join-Path $Source 'build-manifest.json'))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $actualHash = [BitConverter]::ToString($sha.ComputeHash($manifestBytes)).Replace('-','') }
+    finally { $sha.Dispose() }
+    if ($actualHash -ne $ManifestHash) { throw 'O manifesto foi alterado antes da elevação.' }
+    $manifest = [Text.Encoding]::UTF8.GetString($manifestBytes).TrimStart([char]0xfeff) | ConvertFrom-Json
+    if ($manifest.Version -notmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
+        $manifest.SourceCommit -notmatch '^[a-f0-9]{40}$' -or $manifest.Runtime -ne 'win-x64') {
+        throw 'O manifesto da publicação não possui versão, commit e arquitetura válidos.'
+    }
+
+    $root = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Master Deploy'
+    $acl = New-ProtectedAcl
+    if (!(Test-Path -LiteralPath $root)) { [IO.Directory]::CreateDirectory($root,$acl) | Out-Null }
+    Require-ProtectedRoot $root $acl
+    $target = Join-Path $root $manifest.Version
+    if (Test-Path -LiteralPath $target) { throw 'A versão já existe na instalação protegida. Publique uma nova versão.' }
+    $staging = Join-Path $root ".stage-$([Guid]::NewGuid().ToString('N'))"
+    [IO.Directory]::CreateDirectory($staging,$acl) | Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $staging 'Executor'),$acl) | Out-Null
+
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($file in $manifest.Components) {
+        $relative = [string]$file.Path
+        if ($relative -notmatch '^(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_][A-Za-z0-9_.-]*$' -or
+            $relative -match '(^|/)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)' -or $relative.EndsWith('.') -or $file.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or !$seen.Add($relative)) {
+            throw "Entrada de publicação inválida: $relative"
+        }
+        $sourceFile = Join-Path $Source $relative
+        $output = Join-Path $staging $relative
+        Require-Directory (Split-Path -Parent $sourceFile)
+        $inputItem = Get-Item -LiteralPath $sourceFile -Force
+        if ($inputItem.PSIsContainer -or ($inputItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Componente redirecionado ou inválido: $relative"
+        }
+        $destinationDirectory = Split-Path -Parent $output
+        if (!(Test-Path -LiteralPath $destinationDirectory)) { [IO.Directory]::CreateDirectory($destinationDirectory,$acl) | Out-Null }
+        $reader = [IO.File]::Open($sourceFile,'Open','Read','Read')
+        try {
+            $writer = [IO.File]::Open($output,'CreateNew','Write','None')
+            try { $reader.CopyTo($writer); $writer.Flush($true) }
+            finally { $writer.Dispose() }
+        }
+        finally { $reader.Dispose() }
+        if ((Get-Item -LiteralPath $output).Length -ne $file.Bytes -or
+            (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash -ne $file.Sha256) {
+            throw "Componente mudou durante a instalação: $relative"
+        }
+        # File ownership must stay administrative even if the installer is run with a split token.
+        $fileAcl = Get-Acl -LiteralPath $output
+        $fileAcl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+        Set-Acl -LiteralPath $output -AclObject $fileAcl
+    }
+    foreach ($exe in @('MasterDeploy.Desktop.exe','Executor/MasterDeploy.Executor.exe')) {
+        if (!$seen.Contains($exe) -or
+            (Get-Item -LiteralPath (Join-Path $staging $exe)).VersionInfo.ProductVersion -ne "$($manifest.Version)+$($manifest.SourceCommit)") {
+            throw "Versão ou executável ausente na publicação: $exe"
+        }
+    }
+    $installedManifest = Join-Path $staging 'build-manifest.json'
+    [IO.File]::WriteAllBytes($installedManifest,$manifestBytes)
+    $manifestAcl = Get-Acl -LiteralPath $installedManifest
+    $manifestAcl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
+    Set-Acl -LiteralPath $installedManifest -AclObject $manifestAcl
+    [IO.Directory]::Move($staging,$target)
+}
+
+$quote = { param([string]$value) "'" + $value.Replace("'","''") + "'" }
+$source = & $quote $sourcePath
+$expected = & $quote $manifestHash
+$payload = "try { & { $($installer.ToString()) } $source $expected; exit 0 } catch { exit 1 }"
+$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
+$systemPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+$arguments = @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$encoded)
+$process = Start-Process -FilePath $systemPowerShell -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList $arguments
+if ($process.ExitCode -ne 0) { throw "A instalação protegida terminou com código $($process.ExitCode)." }
+$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "Master Deploy/$($manifest.Version)"

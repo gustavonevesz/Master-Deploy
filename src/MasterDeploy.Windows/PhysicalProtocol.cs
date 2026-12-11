@@ -144,7 +144,10 @@ public static class PhysicalProtocol
         using var pipe = OpenPipe(plan.Id);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        var start = new ProcessStartInfo(helper) { UseShellExecute = true, Verb = "runas" };
+        var start = new ProcessStartInfo(helper)
+        {
+            UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(helper)!
+        };
         start.ArgumentList.Add(plan.Id.ToString("N"));
         start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
 

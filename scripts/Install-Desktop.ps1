@@ -9,6 +9,7 @@ $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 $installer = {
     param([string]$Source, [string]$ManifestHash)
     $ErrorActionPreference = 'Stop'
+    [Environment]::SetEnvironmentVariable('PSModulePath',[IO.Path]::Combine($PSHOME,'Modules'),'Process')
 
     function Require-Directory($Path) {
         $item = Get-Item -LiteralPath $Path -Force
@@ -113,7 +114,7 @@ $payload = "try { & { $($installer.ToString()) } $source $expected; exit 0 } cat
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
 $systemPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
 $arguments = @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$encoded)
-$process = Start-Process -FilePath $systemPowerShell -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList $arguments
+$process = Start-Process -FilePath $systemPowerShell -Verb RunAs -WindowStyle Hidden -PassThru -Wait -ArgumentList $arguments -WorkingDirectory ([Environment]::SystemDirectory)
 if ($process.ExitCode -ne 0) { throw "A instalação protegida terminou com código $($process.ExitCode)." }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "Master Deploy/$($manifest.Version)"

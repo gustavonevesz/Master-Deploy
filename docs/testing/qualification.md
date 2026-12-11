@@ -2,6 +2,10 @@
 
 `dotnet test MasterDeploy.sln -c Release` executa testes de política, planejamento, motor, SQLite, hash, diagnóstico e carregamento da janela WPF em STA. Os testes criam arquivos temporários e observações sintéticas. O processo do Windows que coleta armazenamento fica fora desse caminho.
 
+## Ensaio virtual de Windows 10 Pro x64
+
+Em 10 de dezembro de 2026, o ensaio QEMU aplicou o índice 4 da ISO ao QCOW2 em modo BIOS/MBR. DISM, BCDBoot, Bootsect e BCDEdit retornaram código zero. Os discos virtuais protegido e substituto conservaram o SHA-256. Em 11 de dezembro, o Windows iniciou apenas pelo QCOW2. A emulação por software atingiu 30 minutos na tela “Preparando-se”. Uma tentativa de boot com WHPX registrou `IRQL_NOT_LESS_OR_EQUAL`. A tela de região permanece pendente. Os ensaios mantêm o QCOW2 original e registram as capturas no diretório local de artefatos.
+
 ## Matriz manual para hardware descartável autorizado
 
 Registre versão do aplicativo, edição/build da estação, firmware, adaptador, identificadores de laboratório mascarados, pré-condições, evidência, resultado e responsável. Comece cada linha inventariando os discos protegidos e compare sua identidade e estado após a sessão.

@@ -240,6 +240,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             PlugAndPlay = result?.PlugAndPlay,
             SelectedDiskNumber = selectedDisk?.Number,
             TargetInterface = targetInterface,
+            TargetProtectionIssues = selectedDisk is null ? null
+                : TargetProtection.FindIssues(selectedDisk, result, targetInterface, protectedPaths),
             Configuration = new
             {
                 Iso = iso?.Name, WindowsVersion = windowsVersion, Mode = mode, Firmware = firmware,

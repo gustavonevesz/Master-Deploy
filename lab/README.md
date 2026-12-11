@@ -49,6 +49,6 @@ $index = 4 # Windows 10 Pro na ISO usada no ensaio. Confirme o índice na sua m�
 & $runner boot $qemu 'C:\caminho\para\a\pasta\do\ensaio-deploy'
 ```
 
-O modo `boot` carrega apenas o QCOW2 preparado e preserva o arquivo original com um snapshot temporário. Ele grava capturas em uma subpasta `boot-*` por até 15 minutos. No ensaio completo, confirme a tela de configuração inicial do Windows em uma captura. Crie um arquivo vazio chamado `stop` na subpasta para encerrar a captura antes do limite. Em emulação por software, a aplicação da imagem completa pode levar mais de uma hora.
+O modo `boot` carrega apenas o QCOW2 preparado e preserva o arquivo original com um snapshot temporário. Ele grava capturas em uma subpasta `boot-*` por até 15 minutos no ensaio rápido e até 30 minutos no ensaio completo. No ensaio completo, confirme a tela de configuração inicial do Windows em uma captura. Crie um arquivo vazio chamado `stop` na subpasta para encerrar a captura antes do limite. Em emulação por software, a aplicação da imagem completa pode levar mais de uma hora.
 
 O cenário depende do isolamento da VM e de um substituto sem partições. A perda da identidade ou do vínculo dos volumes encerra o DISM e impede a etapa de boot. Windows 11, UEFI/GPT, recuperação e dispositivos físicos requerem ensaios próprios.

@@ -19,6 +19,35 @@ public sealed class StoragePreflightTests
     }
 
     [Fact]
+    public void TargetProtectionAcceptsConsistentEvidenceWithWindowsOnAnotherDisk()
+    {
+        var data = Observation(new(4, [], []), Windows, External);
+        var issues = TargetProtection.FindIssues(External, data, new(0, 0, null), [new("ISO selecionada", [4], null)]);
+        Assert.Empty(issues);
+    }
+
+    [Fact]
+    public void TargetProtectionFlagsSourceOnTargetAndUnresolvedVolumes()
+    {
+        var data = Observation(new(4, [], []), Windows, External);
+        var issues = TargetProtection.FindIssues(External, data, new(0, 0, null),
+            [new("ISO selecionada", [0, 4], null), new("Aplicativo", [7], null), new("Temporários", [], "Falha")]);
+        Assert.Contains(issues, issue => issue.StartsWith("ISO selecionada:", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.StartsWith("Aplicativo:", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.StartsWith("Temporários:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TargetProtectionRejectsRenumberedInterfaceAndChangedPartitions()
+    {
+        var changed = External with { Partitions = [new PartitionSnapshot(1, 1048576, 1048576, "NTFS", "E")] };
+        var data = Observation(new(4, [], []), Windows, changed);
+        var issues = TargetProtection.FindIssues(External, data, new(0, 1, null), [new("ISO selecionada", [4], null)]);
+        Assert.Contains(issues, issue => issue.Contains("interface", StringComparison.Ordinal));
+        Assert.Contains(issues, issue => issue.Contains("partições", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void UsbPagingDiskRemainsProtected()
     {
         var data = Observation(new(4, [0], []), Windows, External);

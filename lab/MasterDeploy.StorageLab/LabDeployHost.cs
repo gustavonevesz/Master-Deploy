@@ -26,7 +26,8 @@ internal static partial class LabHost
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "relatorio.json"), ".json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
-        if (data.GetProperty("Mode").GetString() is not ("deploy" or "smoke") || !data.GetProperty("Success").GetBoolean())
+        var mode = data.GetProperty("Mode").GetString();
+        if (mode is not ("deploy" or "smoke") || !data.GetProperty("Success").GetBoolean())
             throw new InvalidOperationException("O boot exige um ensaio smoke ou deploy aprovado.");
 
         var target = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
@@ -61,7 +62,8 @@ internal static partial class LabHost
         try
         {
             await monitor.ConnectAsync();
-            for (var frame = 1; frame <= 45; frame++)
+            var frames = mode == "smoke" ? 45 : 90;
+            for (var frame = 1; frame <= frames; frame++)
             {
                 await Task.Delay(TimeSpan.FromSeconds(20));
                 await monitor.ExecuteAsync("screendump", new { filename = $"boot-{frame:D2}.ppm" });

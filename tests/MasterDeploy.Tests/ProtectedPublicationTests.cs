@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MasterDeploy.Windows;
@@ -28,7 +28,7 @@ public sealed class ProtectedPublicationTests
                 SourceCommit = new string('a', 40),
                 Runtime = "win-x64",
                 Components = new[] { new { Path = relative, Bytes = expected.Length, Sha256 = Convert.ToHexString(SHA256.HashData(expected)) } }
-            }));
+            }), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
             var error = Assert.Throws<InvalidDataException>(() => PhysicalProtocol.VerifyHelperComponents(version, manifest));
             Assert.Contains(corrupt ? "diverge do manifesto" : "nome inválido", error.Message);
         }

@@ -70,7 +70,7 @@ public static class PhysicalProtocol
 
     internal static void VerifyHelperComponents(string release, string manifestPath)
     {
-        using var manifest = JsonDocument.Parse(File.ReadAllBytes(manifestPath));
+        using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath));
         var data = manifest.RootElement;
         var version = data.GetProperty("Version").GetString();
         var commit = data.GetProperty("SourceCommit").GetString();

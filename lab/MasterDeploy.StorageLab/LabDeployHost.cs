@@ -30,7 +30,7 @@ internal static partial class LabHost
             throw new InvalidOperationException("O boot exige um ensaio smoke, deploy ou clone aprovado.");
 
         var target = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
-        using var image = File.OpenRead(target);
+        using var image = OpenSequentialRead(target);
         long capacity = data.TryGetProperty("VirtualBytes", out var size) ? size.GetInt64() : LabGuest.DeployDiskBytes;
         _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity);
         var imageHash = VerifyBootImage(image, capacity);

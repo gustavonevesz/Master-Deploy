@@ -24,7 +24,7 @@ internal static partial class LabHost
         if (data.GetProperty("Mode").GetString() is not ("deploy" or "legacy") || !data.GetProperty("Success").GetBoolean())
             throw new InvalidOperationException("A transferência exige um ensaio de implantação Windows aprovado.");
         var file = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
-        using var stream = File.OpenRead(file);
+        using var stream = OpenSequentialRead(file);
         long capacity = data.TryGetProperty("VirtualBytes", out var size) ? size.GetInt64() : LabGuest.DeployDiskBytes;
         _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity);
         var hash = VerifyBootImage(stream, capacity);

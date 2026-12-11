@@ -320,9 +320,12 @@ internal static partial class LabHost
         return Convert.ToHexString(SHA256.HashData(first));
     }
 
+    internal static FileStream OpenSequentialRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+
     private static string Hash(string path)
     {
-        using var file = File.OpenRead(path);
+        using var file = OpenSequentialRead(path);
         return Convert.ToHexString(SHA256.HashData(file));
     }
 

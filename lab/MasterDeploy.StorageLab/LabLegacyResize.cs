@@ -21,7 +21,7 @@ internal static partial class LabHost
             !data.GetProperty("LayoutVerified").GetBoolean() || data.GetProperty("ImageIndex").GetInt32() != target.ImageIndex ||
             !string.Equals(data.GetProperty("IsoSha256").GetString(), target.IsoSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("O mestre não pertence ao perfil Legacy autorizado.");
-        using var media = File.OpenRead(RequireLocalFile(iso, ".iso"));
+        using var media = OpenSequentialRead(RequireLocalFile(iso, ".iso"));
         var volume = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(artifacts))!);
         if (volume.AvailableFreeSpace < LegacyImageSpec.RequiredTemporaryBytes(media.Length, includeClone: true))
             throw new IOException("Espaço temporário insuficiente para o overlay e a imagem consolidada.");
@@ -32,7 +32,7 @@ internal static partial class LabHost
         if (layout.Master.Bytes == layout.Target.Bytes)
             throw new InvalidOperationException("A capacidade do mestre já corresponde ao destino.");
         var path = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
-        using var lease = File.OpenRead(path);
+        using var lease = OpenSequentialRead(path);
         var hash = VerifyBootImage(lease, layout.Master.Bytes);
         if (!data.GetProperty("Disks").EnumerateArray().Any(disk =>
             disk.GetProperty("File").GetString() == "target.qcow2" &&
@@ -56,7 +56,7 @@ internal static partial class LabHost
             Console.WriteLine("MD|stage|Consolidando a imagem adaptada sem dependência do mestre");
             await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "qcow2", overlay, output]);
             await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "qcow2", overlay, output]);
-            using (var standalone = File.OpenRead(output))
+            using (var standalone = OpenSequentialRead(output))
                 LegacyImageSpec.ValidateStandaloneImage(standalone, spec.Geometry.Bytes);
             master.Lease.Position = 0;
             if (VerifyBootImage(master.Lease, master.Plan.Master.Bytes) != master.Sha256)

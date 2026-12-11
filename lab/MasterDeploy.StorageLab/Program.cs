@@ -27,7 +27,7 @@ internal static class Program
                     var spec = new MasterDeploy.Application.LegacyImageSpec(new(selectedBytes, 512, 512, 0), selectedIndex, hash);
                     spec.Validate();
                     iso = Path.GetFullPath(iso);
-                    using (var source = File.OpenRead(iso))
+                    using (var source = LabHost.OpenSequentialRead(iso))
                     {
                         if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) != hash)
                             throw new IOException("A ISO mudou depois da pré-verificação.");

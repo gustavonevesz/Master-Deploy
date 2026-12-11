@@ -19,7 +19,7 @@ internal static partial class LabHost
             !data.GetProperty("LayoutVerified").GetBoolean())
             throw new InvalidDataException("A exportação exige uma imagem Legacy preparada e verificada.");
         var source = RequireLocalFile(Path.Combine(run, "target.qcow2"), ".qcow2");
-        using var locked = File.OpenRead(source);
+        using var locked = OpenSequentialRead(source);
         long bytes = data.GetProperty("VirtualBytes").GetInt64();
         _ = PhysicalPlan.PreviewLayout(bytes);
         var hash = VerifyBootImage(locked, bytes);
@@ -53,7 +53,7 @@ internal static partial class LabHost
             // The newly created NTFS sparse ranges read as zeros. QEMU can skip fully zero regions.
             await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "raw", "-n", "--target-is-zero",
                 "-S", "4k", source, destination]);
-            using var raw = File.OpenRead(destination);
+            using var raw = OpenSequentialRead(destination);
             if (raw.Length != bytes)
                 throw new InvalidDataException("O RAW exportado tem capacidade diferente da validada.");
             Console.WriteLine("MD|stage|Comparando os setores do RAW com a origem");

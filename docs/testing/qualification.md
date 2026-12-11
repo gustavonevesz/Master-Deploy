@@ -6,6 +6,16 @@
 
 Nos ensaios iniciais em QEMU, o índice 4 da ISO foi aplicado ao QCOW2 em modo BIOS/MBR. DISM, BCDBoot, Bootsect e BCDEdit retornaram código zero. Os discos virtuais protegido e substituto conservaram o SHA-256. O boot do clone de 48 GiB com WHPX e um processador virtual chegou à seleção de região sem ISO. O ensaio e os resultados da troca de destino estão em [Avaliação da implantação Legacy/MBR](intermediate-image.md).
 
+## Ensaio integrado de 11 de dezembro de 2026
+
+O ensaio começou em **Preparar imagem** na interface candidata e usou a capacidade e os setores 512/512 observados em leitura no SSD externo. O convidado isolado aplicou Windows 10 Pro x64, índice 4 do ESD, em um QCOW2 de 480.103.981.056 bytes lógicos. O MBR validado contém sistema NTFS ativo de 500 MiB, Windows NTFS e recuperação de 2 GiB. DISM, BCDBoot e Bootsect retornaram código zero. O registro offline do WinRE e o ajuste do tipo da partição também retornaram código zero. A inicialização do ambiente de recuperação permanece pendente.
+
+A preparação levou 45 min 32 s. A cópia gravou 10.434.445.312 bytes em 23 min 27 s, cerca de 7,07 MiB/s. A fase de cópia inteira, incluindo inicialização do ambiente e verificações, levou 33 min 55 s. A comparação integral aprovou os setores lógicos do clone. A origem e os dispositivos virtuais protegido e substituto conservaram seus hashes. A VM iniciou em BIOS apenas com o clone por IDE e chegou à tela de região em cerca de oito minutos. A captura mostra Brasil selecionado. A imagem-base do clone conservou seu SHA-256 após o encerramento da VM. O diretório do ensaio atingiu 19,87 GiB de arquivos no pico amostrado.
+
+O ensaio principal usou uma compilação candidata feita durante a integração. O pacote protegido de entrega é o 0.1.12, commit `1c83239`, com 1.004 componentes verificados e 103 testes aprovados. Ele corrige a falha de escrita observada na exportação RAW anterior. A nova modalidade cria o arquivo esparso no NTFS antes da conversão. A conversão de tamanho real ocupou 9,66 GiB. A regressão de 35 GiB confirmou a comparação integral, a cauda zerada e a geração do selo. Os ensaios de aceite e recusa do UAC foram feitos na versão protegida 0.1.11. O código de elevação e o protocolo de leitura foram preservados no 0.1.12.
+
+Os relatórios, o manifesto, a captura do Windows e as medições são artefatos locais de homologação. O procedimento de escrita abaixo requer uma nova sessão expressamente autorizada.
+
 ## Matriz manual para hardware descartável autorizado
 
 Registre versão do aplicativo, edição/build da estação, firmware, adaptador, identificadores de laboratório mascarados, pré-condições, evidência, resultado e responsável. Comece cada linha inventariando os discos protegidos e compare sua identidade e estado após a sessão.

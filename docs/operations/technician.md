@@ -37,3 +37,13 @@ Para gerar o pacote win-x64 a partir de uma árvore limpa, execute scripts/Publi
 Execute scripts/Install-Desktop.ps1 com a pasta da publicação produzida por scripts/Publish-Desktop.ps1. O Windows pede autorização para instalar uma versão nova em Arquivos de Programas. O instalador fixa o SHA-256 do manifesto antes da elevação, confere o tamanho e o hash de cada arquivo em uma área protegida e move o pacote completo para a pasta da versão. Administradores e SYSTEM podem alterar a instalação, e usuários comuns têm leitura e execução.
 
 Abra MasterDeploy.Desktop.exe da pasta instalada para testar **Revalidar com UAC**. O aplicativo confere os hashes e a lista de componentes do auxiliar antes de solicitar elevação. O auxiliar repete a verificação e aceita somente o pedido tipado de pré-verificação. A autorização do Windows para essa consulta não habilita a gravação. A integridade verificada é a do pacote local produzido pelo projeto. Assinatura de distribuição permanece pendente.
+
+### Preparação pela interface e publicação 0.1.11
+
+A publicação usa scripts/Publish-Desktop.ps1 com o parâmetro QemuDistribution apontando para a pasta local de uma distribuição Windows x64 do QEMU. A publicação inclui executável, bibliotecas, firmware, motor WinPE e manifesto. O aplicativo carrega os componentes do motor a partir da instalação e confere os hashes antes de usar o QEMU. A ISO local de Windows 10 é uma entrada do operador.
+
+Na tela principal, selecione o SSD reconhecido, Windows 10 e Legacy. Use **Preparar imagem**. A identidade, a capacidade e a geometria do SSD são consultadas somente em leitura. A opção **Validar a cópia e o boot em outra VM** executa a cópia virtual e coleta capturas. A opção **Baixar relatório JSON** informa o diretório da execução, os relatórios e as capturas. Para comparar a própria mídia selecionada, confira a edição e o índice informados pelo programa.
+
+O volume de trabalho é %LOCALAPPDATA%\MasterDeploy\ImageRuns. O espaço inicial exigido para cada cópia é o maior valor entre 16 GiB e três vezes o tamanho da ISO, com reserva adicional de 4 GiB. QCOW2 e o RAW exportado em NTFS usam alocação esparsa. O tamanho lógico corresponde ao SSD e difere do espaço ocupado. A validação em outra VM requer espaço para uma segunda imagem. A imagem aprovada permanece disponível após fechar o programa.
+
+O protocolo do auxiliar segue limitado à revalidação administrativa em leitura. O botão **Criar SSD** continua bloqueado. O instalador protegido é o mesmo script de verificação do manifesto, com suporte aos diretórios adicionais do motor. Utilize o local da publicação como origem e preserve a ISO separadamente.

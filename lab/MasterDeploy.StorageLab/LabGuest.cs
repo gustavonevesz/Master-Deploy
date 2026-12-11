@@ -65,7 +65,15 @@ internal static partial class LabGuest
             WriteLog($"LAB:error {message}");
     }
 
+    private static readonly object TraceLock = new();
+
     private static void WriteLog(string line)
+    {
+        lock (TraceLock)
+            AppendLog(line);
+    }
+
+    private static void AppendLog(string line)
     {
         using var file = new FileStream(trace!, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
         file.Write(Encoding.UTF8.GetBytes(line + "\r\n"));

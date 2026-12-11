@@ -7,11 +7,11 @@ namespace MasterDeploy.StorageLab;
 
 internal static partial class LabHost
 {
-    private static async Task CreateDeployDiskAsync(string emulator, string destination)
+    private static async Task CreateDeployDiskAsync(string emulator, string destination, long bytes)
     {
         var imageTool = RequireLocalFile(Path.Combine(Path.GetDirectoryName(emulator)!, "qemu-img.exe"), "qemu-img.exe");
         var start = new ProcessStartInfo(imageTool) { UseShellExecute = false, RedirectStandardError = true };
-        foreach (var argument in new[] { "create", "-f", "qcow2", destination, LabGuest.DeployDiskBytes.ToString() })
+        foreach (var argument in new[] { "create", "-f", "qcow2", destination, bytes.ToString() })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar qemu-img.");
         var stderr = process.StandardError.ReadToEndAsync();
@@ -27,12 +27,14 @@ internal static partial class LabHost
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
         var mode = data.GetProperty("Mode").GetString();
-        if (mode is not ("deploy" or "smoke" or "clone") || !data.GetProperty("Success").GetBoolean())
+        if (mode is not ("deploy" or "smoke" or "clone" or "legacy") || !data.GetProperty("Success").GetBoolean())
             throw new InvalidOperationException("O boot exige um ensaio smoke, deploy ou clone aprovado.");
 
         var target = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
         using var image = File.OpenRead(target);
-        var imageHash = VerifyBootImage(image);
+        long capacity = data.TryGetProperty("VirtualBytes", out var size) ? size.GetInt64() : LabGuest.DeployDiskBytes;
+        _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity);
+        var imageHash = VerifyBootImage(image, capacity);
         if (!data.GetProperty("Disks").EnumerateArray().Any(disk =>
                 disk.GetProperty("File").GetString() == Path.GetFileName(target) &&
                 disk.GetProperty("AfterSha256").GetString() == imageHash))
@@ -96,7 +98,7 @@ internal static partial class LabHost
         }
     }
 
-    private static string VerifyBootImage(FileStream image)
+    private static string VerifyBootImage(FileStream image, long capacity)
     {
         // The lab creates a standalone QCOW2 v3 image with no backing file or external data file.
         Span<byte> header = stackalloc byte[104];
@@ -105,9 +107,9 @@ internal static partial class LabHost
         if (BinaryPrimitives.ReadUInt32BigEndian(header) != 0x514649fb ||
             BinaryPrimitives.ReadUInt32BigEndian(header[4..]) != 3 ||
             BinaryPrimitives.ReadUInt64BigEndian(header[8..]) != 0 ||
-            BinaryPrimitives.ReadUInt64BigEndian(header[24..]) != LabGuest.DeployDiskBytes ||
+            BinaryPrimitives.ReadUInt64BigEndian(header[24..]) != (ulong)capacity ||
             (BinaryPrimitives.ReadUInt64BigEndian(header[72..]) & externalDataFile) != 0)
-            throw new IOException("O laboratório requer uma imagem QCOW2 autônoma de 48 GiB.");
+            throw new IOException("O laboratório requer uma imagem QCOW2 autônoma com a capacidade prevista.");
         image.Position = 0;
         return Convert.ToHexString(SHA256.HashData(image));
     }

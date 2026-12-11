@@ -21,6 +21,7 @@ public partial class App : System.Windows.Application
                 FileAccess.ReadWrite, FileShare.None);
             var journal = new LocalJournal(Path.Combine(directory, "simulation.sqlite"));
             journal.MarkInterrupted();
+            ImagePreparationClient.RecoverInterrupted();
             var inventory = new SimulatedInventory([DashboardViewModel.InternalDisk]);
             var library = new IsoLibrary(Path.Combine(directory, "iso-library.sqlite"));
             var viewModel = new DashboardViewModel(inventory, new SimulationEngine(inventory, journal), journal, new WindowsStorage(), library);

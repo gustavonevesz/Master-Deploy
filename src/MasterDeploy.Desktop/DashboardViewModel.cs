@@ -32,6 +32,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private DeploymentSource? inspectedSource;
     private IReadOnlyList<PlannedPartition>? physicalLayout;
     private long physicalRevision;
+    private ImagePreparation? imagePreparation;
 
     internal static DiskSnapshot InternalDisk { get; } = new(0, "Sistema virtual", 512 * GiB, "NVMe",
         "synthetic-system-id", "MD-SYSTEM", "synthetic/system", true, true, false, false, false, "Healthy", "Online", "GPT", []);
@@ -63,6 +64,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             SelectedDevice is { Safety: DiskSafety.ReadOnlyInventory } && IsoImages.Selected is { Available: true } &&
             (IsoImages.WindowsVersion != 11 || Firmware == Firmwares[0]));
         CheckPhysical = new ActionCommand(() => CheckPhysicalAsync(false), CanCheckPhysical);
+        PrepareImage = new ActionCommand(PrepareImageAsync, CanCheckPhysical);
         CheckAsAdministrator = new ActionCommand(() => CheckPhysicalAsync(true), CanCheckPhysical);
         Cancel = new ActionCommand(() => (running ?? checkingPhysical)?.Cancel(), () => !CanConfigure);
         ReloadHistory();
@@ -103,6 +105,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public string PhysicalStatus { get; private set; } = "";
     public string PhysicalWriteBlock => PhysicalPreflight.WriteBlock;
     public ICommand CheckPhysical { get; }
+    public ICommand PrepareImage { get; }
+    public bool ValidateVirtualClone { get; set; }
+    public string ImagePreparationStatus { get; private set; } = "";
     public ICommand CheckAsAdministrator { get; }
     internal bool IsRefreshing => refreshing;
 
@@ -270,6 +275,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             },
             LastSimulationStatus = SimulationStatus,
             SimulationHistory = history,
+            ImagePreparation = imagePreparation,
             PhysicalCheck = physicalCheck is null ? null : new
             {
                 Source = inspectedSource,
@@ -349,6 +355,52 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
 
     private bool CanCheckPhysical() => IsPhysicalProfile && CanConfigure && !refreshing && !IsoImages.IsBusy &&
         SelectedDevice is { Safety: DiskSafety.ReadOnlyInventory } && IsoImages.Selected is { Available: true };
+
+    private async Task PrepareImageAsync()
+    {
+        if (!CanCheckPhysical() || SelectedDevice is not { Disk: var disk } || IsoImages.Selected is not { } iso)
+            return;
+        var revision = storageSession.NotificationRevision;
+        var clone = ValidateVirtualClone;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        checkingPhysical = cancellation;
+        imagePreparation = null;
+        Changed(nameof(CanConfigure));
+        Changed(nameof(IsBusyOperation));
+        try
+        {
+            SetImageStatus("Validando SSD, geometria e ISO…");
+            var preflight = await Task.Run(() => PhysicalPreflightReader.ReadAsync(disk, iso.Entry.Path, cancellation.Token), cancellation.Token);
+            if (preflight.IdentificationIssues.Count != 0)
+                throw new InvalidOperationException(string.Join(" ", preflight.IdentificationIssues));
+            var geometry = await Task.Run(() => StorageVolumes.ObserveGeometry(disk), cancellation.Token);
+            geometry.ValidateLegacy();
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            if (revision != storageSession.NotificationRevision)
+                throw new InvalidOperationException("O inventário mudou. Selecione novamente o SSD para gerar a imagem.");
+            SetImageStatus($"{source.Edition.Name} x64 · índice {source.Edition.Index} · {disk.Capacity}");
+            var progress = new Progress<string>(SetImageStatus);
+            imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token), cancellation.Token);
+            SetImageStatus(imagePreparation.Error is { } failure
+                ? $"{imagePreparation.State}. {failure}"
+                : clone ? "Preparação e transferência virtual concluídas. As capturas de boot estão no relatório."
+                : "Imagem preparada e validada. O caminho está no relatório.");
+        }
+        catch (OperationCanceledException) { SetImageStatus("Preparação cancelada."); }
+        catch (Exception error) { SetImageStatus(error.Message); }
+        finally
+        {
+            checkingPhysical = null;
+            Changed(nameof(CanConfigure));
+            Changed(nameof(IsBusyOperation));
+        }
+    }
+
+    private void SetImageStatus(string status)
+    {
+        ImagePreparationStatus = status;
+        Changed(nameof(ImagePreparationStatus));
+    }
 
     private async Task CheckPhysicalAsync(bool administrator)
     {

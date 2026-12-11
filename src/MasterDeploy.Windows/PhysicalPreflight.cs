@@ -10,7 +10,7 @@ public sealed record PhysicalPreflight(
     IReadOnlyList<string> IdentificationIssues)
 {
     public const string WriteBlock =
-        "A gravação está bloqueada. Ainda falta comprovar que as ferramentas mantêm o vínculo com o SSD durante toda a escrita.";
+        "A gravação física aguarda autorização e homologação em uma estação isolada.";
 }
 
 public static class PhysicalPreflightReader

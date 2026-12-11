@@ -64,7 +64,7 @@ $installer = {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($file in $manifest.Components) {
         $relative = [string]$file.Path
-        if ($relative -notmatch '^(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_][A-Za-z0-9_.-]*$' -or
+        if ($relative -notmatch '^(?:[A-Za-z0-9_-]+/){0,3}[A-Za-z0-9_][A-Za-z0-9_.,+-]*$' -or
             $relative -match '(^|/)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)' -or $relative.EndsWith('.') -or $file.Sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or !$seen.Add($relative)) {
             throw "Entrada de publicação inválida: $relative"
         }
@@ -76,7 +76,13 @@ $installer = {
             throw "Componente redirecionado ou inválido: $relative"
         }
         $destinationDirectory = Split-Path -Parent $output
-        if (!(Test-Path -LiteralPath $destinationDirectory)) { [IO.Directory]::CreateDirectory($destinationDirectory,$acl) | Out-Null }
+        # Create each parent with the package ACL before copying into it.
+        $parent = $staging
+        $segments = $relative.Split('/')
+        for ($index=0; $index -lt $segments.Length-1; $index++) {
+            $parent = Join-Path $parent $segments[$index]
+            if (!(Test-Path -LiteralPath $parent)) { [IO.Directory]::CreateDirectory($parent,$acl) | Out-Null }
+        }
         $reader = [IO.File]::Open($sourceFile,'Open','Read','Read')
         try {
             $writer = [IO.File]::Open($output,'CreateNew','Write','None')

@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace MasterDeploy.StorageLab;
 
 internal sealed record ImageRange(long Start, long Length);
-internal sealed record CloneSource(string File, string Sha256, bool Swap, ImageRange[] Ranges)
+internal sealed record CloneSource(string File, string Sha256, bool Swap, ImageRange[] Ranges, long Bytes)
 {
     internal const int SectorBytes = 512;
     internal long FirstWriteBytes => Math.Min(Ranges[0].Length, LabGuest.ImageBlockBytes);
@@ -15,17 +15,19 @@ internal sealed record CloneSource(string File, string Sha256, bool Swap, ImageR
 
 internal static partial class LabHost
 {
-    internal static async Task RunCloneAsync(string emulator, string iso, string artifacts, string deployment, bool swap)
+    internal static async Task<string> RunCloneAsync(string emulator, string iso, string artifacts, string deployment, bool swap, bool useWhpx = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(deployment), "relatorio.json"), ".json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
-        if (data.GetProperty("Mode").GetString() != "deploy" || !data.GetProperty("Success").GetBoolean())
+        if (data.GetProperty("Mode").GetString() is not ("deploy" or "legacy") || !data.GetProperty("Success").GetBoolean())
             throw new InvalidOperationException("A transferência exige um ensaio de implantação Windows aprovado.");
         var file = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
         using var stream = File.OpenRead(file);
-        var hash = VerifyBootImage(stream);
+        long capacity = data.TryGetProperty("VirtualBytes", out var size) ? size.GetInt64() : LabGuest.DeployDiskBytes;
+        _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity);
+        var hash = VerifyBootImage(stream, capacity);
         if (!data.GetProperty("Disks").EnumerateArray().Any(disk => disk.GetProperty("File").GetString() == "target.qcow2" &&
             disk.GetProperty("AfterSha256").GetString() == hash))
             throw new InvalidDataException("A imagem de origem diverge do SHA-256 do ensaio de implantação.");
@@ -36,7 +38,7 @@ internal static partial class LabHost
         foreach (var entry in map.RootElement.EnumerateArray())
         {
             long start = entry.GetProperty("start").GetInt64(), length = entry.GetProperty("length").GetInt64();
-            if (start != end || length <= 0 || length > LabGuest.DeployDiskBytes - end || length % CloneSource.SectorBytes != 0)
+            if (start != end || length <= 0 || length > capacity - end || length % CloneSource.SectorBytes != 0)
                 throw new InvalidDataException("O mapa da imagem não descreve uma sequência de setores válida.");
             end += length;
             if (entry.GetProperty("zero").GetBoolean())
@@ -46,10 +48,10 @@ internal static partial class LabHost
             else
                 ranges.Add(new(start, length));
         }
-        if (end != LabGuest.DeployDiskBytes || ranges.Count == 0 || ranges[0].Start != 0)
+        if (end != capacity || ranges.Count == 0 || ranges[0].Start != 0)
             throw new InvalidDataException("A imagem não tem mapa completo ou setor inicial com dados.");
-        await RunAsync(emulator, iso, artifacts, imageIndex: data.GetProperty("ImageIndex").GetInt32(),
-            clone: new(file, hash, swap, ranges.ToArray()));
+        return await RunAsync(emulator, iso, artifacts, imageIndex: data.GetProperty("ImageIndex").GetInt32(),
+            clone: new(file, hash, swap, ranges.ToArray(), capacity), useWhpx: useWhpx);
     }
 
     private static async Task VerifyCloneAsync(string emulator, string target, CloneSource source, string run)
@@ -65,7 +67,7 @@ internal static partial class LabHost
             if (new FileInfo(prefix).Length != source.FirstWriteBytes)
                 throw new IOException("O prefixo esperado da imagem tem tamanho incorreto.");
             await ImageToolAsync(emulator, ["convert", "-f", "raw", "-O", "qcow2", prefix, file]);
-            await ImageToolAsync(emulator, ["resize", "-f", "qcow2", file, LabGuest.DeployDiskBytes.ToString()]);
+            await ImageToolAsync(emulator, ["resize", "-f", "qcow2", file, source.Bytes.ToString()]);
         }
         await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "qcow2", file, target]);
     }
@@ -93,7 +95,7 @@ internal static partial class LabGuest
 {
     internal const string CloneSourceSerial = "MDLAB-IMAGE";
 
-    internal static int TransferPreparedImage(bool swap)
+    internal static int TransferPreparedImage(bool swap, long capacity = DeployDiskBytes)
     {
         StartGuest();
         var root = Environment.GetEnvironmentVariable("MDLAB_SOURCE") + @"\";
@@ -105,15 +107,16 @@ internal static partial class LabGuest
         var system = Find(ProtectedSerial, TimeSpan.FromSeconds(30));
         var source = Find(CloneSourceSerial, TimeSpan.FromSeconds(30));
         var target = Find(TargetSerial, TimeSpan.FromSeconds(30));
-        if (source.Bytes != DeployDiskBytes || source.Bus != UsbBus || source.Number == target.Number)
+        if (source.Bytes != capacity || source.Bus != UsbBus || source.Number == target.Number)
             throw new IOException("A mídia de origem não corresponde ao disco virtual do ensaio.");
         CheckBlocked("system", () =>
         {
-            using var forbidden = OpenForWrite(system, system.Number, DeployDiskBytes);
+            using var forbidden = OpenForWrite(system, system.Number, capacity);
         });
         using var reader = Open(source.Number, GenericRead);
-        using var writer = OpenForWrite(target, target.Number, DeployDiskBytes);
+        using var writer = OpenForWrite(target, target.Number, capacity);
         var timer = Stopwatch.StartNew();
+        WriteLog("CLONE:started");
 
         if (swap)
         {
@@ -126,12 +129,12 @@ internal static partial class LabGuest
             var spare = Find(SpareSerial, TimeSpan.FromSeconds(90));
             CheckBlocked("clone-interrupted", () =>
             {
-                PositionImage(writer, target, size, DeployDiskBytes);
+                PositionImage(writer, target, size, capacity);
                 WriteImageBlock(writer, prefix, size);
             });
             CheckBlocked("replacement", () =>
             {
-                using var rejected = OpenForWrite(target, spare.Number, DeployDiskBytes);
+                using var rejected = OpenForWrite(target, spare.Number, capacity);
             });
             if (spare.Number != target.Number)
                 throw new IOException("O substituto precisa reutilizar o número original neste cenário.");
@@ -145,7 +148,7 @@ internal static partial class LabGuest
         {
             if (range.Start < previousEnd || range.Start % CloneSource.SectorBytes != 0 ||
                 range.Length <= 0 || range.Length % CloneSource.SectorBytes != 0 ||
-                range.Start > DeployDiskBytes || range.Length > DeployDiskBytes - range.Start)
+                range.Start > capacity || range.Length > capacity - range.Start)
                 throw new InvalidDataException("O mapa contém um intervalo de setores inválido.");
             previousEnd = range.Start + range.Length;
             for (long offset = range.Start; offset < previousEnd;)
@@ -174,7 +177,7 @@ internal static partial class LabGuest
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Falha ao ler os setores de origem.");
         if (got != count)
             throw new IOException("A leitura dos setores retornou um bloco incompleto.");
-        PositionImage(writer, target, offset, DeployDiskBytes);
+        PositionImage(writer, target, offset, source.Bytes);
         WriteImageBlock(writer, buffer, count);
     }
 }

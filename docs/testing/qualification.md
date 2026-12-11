@@ -27,3 +27,11 @@ Ensaios com escrita física exigem autorização específica, laboratório isola
 ## Regressão da pré-verificação física
 
 A suíte usa pequenos metadados WIM sintéticos para cobrir índices variáveis, versões e edições incompatíveis, ambiguidade e limites do XML. Também cobre prazo e consumo único por sessão, o layout de prévia MBR e a troca de SSD com o mesmo modelo, capacidade e número. O teste de canal usa um pipe local e verifica os PIDs e a serialização sem solicitar UAC. A instalação elevada, as ferramentas de escrita em hardware e o boot até OOBE permanecem pendentes.
+
+## Procedimento para a primeira homologação física
+
+A gravação exige autorização posterior para a unidade identificada e uma estação de testes isolada. Use um SSD descartável. Registre capacidade, barramento, identidade, geometria, estado das partições e hashes da imagem preparada. Verifique se a unidade de boot, o Windows ativo, paginação, WinRE, arquivos temporários, ISO e dados do aplicativo estão em outros discos. Registre o inventário dos discos protegidos antes e depois.
+
+Faça primeiro uma passagem exclusivamente de leitura com o auxiliar protegido. Confira aceite e recusa do UAC. Confirme que o selo da imagem RAW corresponde ao plano autorizado, que o destino pode ser bloqueado e desmontado e que o mesmo handle permanecerá associado à unidade. Aborte diante de geometria diferente de 512/512 alinhada ou evidência inconclusiva. Exija autorização explícita antes de abrir a primeira transferência real.
+
+Capture a intenção registrada antes da escrita, resultado da sincronização, verificação dos dados relidos, estado dos discos protegidos e identificação final do SSD. Em uma rodada separada e autorizada, simule a perda do SSD em bancada e confirme a interrupção, a ausência de reabertura automática e a necessidade de nova autorização. No computador de destino, inicialize em Legacy BIOS sem ISO ou pendrive, confirme a tela de região do Windows, verifique WinRE e arquive as evidências.

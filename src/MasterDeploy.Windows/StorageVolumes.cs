@@ -4,13 +4,14 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using MasterDeploy.Domain;
+using MasterDeploy.Application;
 using Microsoft.Win32.SafeHandles;
 
 namespace MasterDeploy.Windows;
 
 public sealed record StoragePathEvidence(string Role, int[] Disks, string? Issue);
 public sealed record StorageInterfaceEvidence(int ExpectedDisk, int? ObservedDisk, string? Issue);
-public sealed record TargetVolumeEvidence(int PartitionNumber, int[] Disks, string? Issue);
+public sealed record TargetVolumeEvidence(int PartitionNumber, int[] Disks, string? Issue, string? GuidPath = null);
 public sealed record TargetVolumeObservation(IReadOnlyList<TargetVolumeEvidence> Volumes, string? Issue);
 
 public static class StorageVolumes
@@ -51,6 +52,34 @@ public static class StorageVolumes
         {
             return new(disk.Number, null, error.Message);
         }
+    }
+
+    public static DiskGeometry ObserveGeometry(DiskSnapshot disk)
+    {
+        var device = ObserveInterface(disk);
+        if (device.Issue is not null || device.ObservedDisk != disk.Number)
+            throw new IOException(device.Issue ?? "A interface do SSD mudou durante a consulta.");
+        using var handle = OpenMetadata(disk.DevicePath!, 0);
+        var geometry = ReadGeometry(handle);
+        if (geometry.Bytes != disk.Size || geometry.LogicalSector != disk.LogicalSector || geometry.PhysicalSector != disk.PhysicalSector)
+            throw new IOException("A geometria da interface física diverge do inventário do Windows.");
+        return geometry;
+    }
+
+    internal static DiskGeometry ReadGeometry(SafeFileHandle device)
+    {
+        const uint GetGeometry = 0x000700a0, QueryProperty = 0x002d1400;
+        var geometry = new byte[256];
+        if (!DeviceIoControl(device, GetGeometry, 0, 0, geometry, geometry.Length, out var geometryUsed, 0) || geometryUsed < 32)
+            throw new IOException("Não foi possível confirmar a capacidade pelo handle.");
+        var query = new byte[12];
+        BinaryPrimitives.WriteInt32LittleEndian(query, 6); // StorageAccessAlignmentProperty
+        var alignment = new byte[28];
+        if (!DeviceIoControl(device, QueryProperty, query, query.Length, alignment, alignment.Length, out var used, 0) ||
+            used < alignment.Length)
+            throw new IOException("Não foi possível confirmar o alinhamento pelo handle.");
+        return new(BinaryPrimitives.ReadInt64LittleEndian(geometry.AsSpan(24)), BinaryPrimitives.ReadInt32LittleEndian(alignment.AsSpan(16)),
+            BinaryPrimitives.ReadInt32LittleEndian(alignment.AsSpan(20)), BinaryPrimitives.ReadInt32LittleEndian(alignment.AsSpan(24)));
     }
 
     public static StoragePathEvidence Observe(string role, string? path)
@@ -126,7 +155,7 @@ public static class StorageVolumes
             bool matches = extents.Length == 1 && extents[0].Disk == disk &&
                 extents[0].Offset == partition.Offset && extents[0].Length == partition.Size;
             return new(partition.Number, DiskNumbers(extents), matches
-                ? null : "A extensão física do volume diverge da partição selecionada.");
+                ? null : "A extensão física do volume diverge da partição selecionada.", matches ? names[0][..^1] : null);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or Win32Exception)
         {
@@ -137,6 +166,11 @@ public static class StorageVolumes
     private static DiskExtent[] ReadExtents(string volumePath)
     {
         using var volume = OpenMetadata(volumePath, 0);
+        return ReadExtents(volume);
+    }
+
+    internal static DiskExtent[] ReadExtents(SafeFileHandle volume)
+    {
         var extents = new byte[4096];
         if (!DeviceIoControl(volume, GetVolumeDiskExtents, 0, 0, extents, extents.Length, out int used, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -171,11 +205,13 @@ public static class StorageVolumes
 
     private static int[] DiskNumbers(DiskExtent[] extents) => extents.Select(item => item.Disk).Distinct().Order().ToArray();
 
-    private sealed record DiskExtent(int Disk, long Offset, long Length);
+    internal sealed record DiskExtent(int Disk, long Offset, long Length);
 
-    private static SafeFileHandle OpenMetadata(string path, uint flags)
+    private static SafeFileHandle OpenMetadata(string path, uint flags) => OpenDevice(path, 0, ShareAll, flags);
+
+    internal static SafeFileHandle OpenDevice(string path, uint access, uint share, uint flags)
     {
-        var handle = CreateFileW(path, 0, ShareAll, 0, OpenExisting, flags, 0);
+        var handle = CreateFileW(path, access, share, 0, OpenExisting, flags, 0);
         if (!handle.IsInvalid)
             return handle;
         int error = Marshal.GetLastWin32Error();
@@ -192,6 +228,11 @@ public static class StorageVolumes
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeviceIoControl(SafeFileHandle device, uint code, nint input, int inputSize,
+    internal static extern bool DeviceIoControl(SafeFileHandle device, uint code, nint input, int inputSize,
+        [Out] byte[] output, int outputSize, out int used, nint overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] input, int inputSize,
         [Out] byte[] output, int outputSize, out int used, nint overlapped);
 }

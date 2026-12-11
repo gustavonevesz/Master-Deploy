@@ -1,0 +1,284 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using MasterDeploy.Application;
+
+namespace MasterDeploy.Desktop;
+
+internal sealed record ImagePreparation(string Directory, string State, string? PreparedImage, string? VirtualClone,
+    string? BootCaptures, string? Error);
+
+internal static class ImagePreparationClient
+{
+    private static readonly string RunRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy", "ImageRuns");
+
+    internal static void RecoverInterrupted(string? runRoot = null)
+    {
+        runRoot ??= RunRoot;
+        if (!Directory.Exists(runRoot))
+            return;
+        foreach (var directory in Directory.EnumerateDirectories(runRoot))
+        {
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                continue;
+            var file = Path.Combine(directory, "operation.json");
+            ImagePreparation? run;
+            try { run = File.Exists(file) ? JsonSerializer.Deserialize<ImagePreparation>(File.ReadAllText(file)) : null; }
+            catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { continue; }
+            if (run is not { State: "Em execução" } ||
+                !string.Equals(run.Directory, directory, StringComparison.OrdinalIgnoreCase))
+                continue;
+            run = run with { State = "Interrompida", Error = "A aplicação encerrou antes de concluir a operação. Refaça a preparação." };
+            try { Clean(run); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                run = run with { Error = $"{run.Error} {error.Message}" };
+            }
+            Save(run);
+        }
+    }
+
+    internal static async Task<ImagePreparation> RunAsync(DeploymentSource source, DiskGeometry geometry, bool validateClone,
+        IProgress<string> progress, CancellationToken token)
+    {
+        var spec = new LegacyImageSpec(geometry, source.Edition.Index, source.Sha256);
+        spec.Validate();
+        var parent = Path.GetPathRoot(RunRoot)!;
+        ValidateFreeSpace(new DriveInfo(parent).AvailableFreeSpace, source.Bytes, validateClone);
+
+        var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
+        VerifyEngine(engine);
+        var runner = Path.Combine(engine, "Runner", "MasterDeploy.StorageLab.exe");
+        var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
+        var root = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
+        return await RunWorkflowAsync(source, spec, validateClone, runner, qemu, root, HasWhpx(),
+            ExecuteAsync, progress, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<ImagePreparation> RunWorkflowAsync(DeploymentSource source, LegacyImageSpec spec,
+        bool validateClone, string runner, string qemu, string root, bool whpx,
+        Func<string, string, string[], IProgress<string>, CancellationToken, Task<string>> execute,
+        IProgress<string> progress, CancellationToken token)
+    {
+        var run = new ImagePreparation(root, "Em execução", null, null, null, null);
+        Save(run);
+        try
+        {
+            var output = await execute(runner, root,
+                [whpx ? "legacy-whpx" : "legacy", qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256],
+                progress, token).ConfigureAwait(false);
+            var prepared = ReadResult(output, root);
+            run = run with { PreparedImage = prepared };
+            Save(run);
+            if (validateClone)
+            {
+                progress.Report("Transferindo para outro disco virtual…");
+                output = await execute(runner, root,
+                    [whpx ? "clone-whpx" : "clone", qemu, source.Path, root, prepared], progress, token).ConfigureAwait(false);
+                var clone = ReadResult(output, root);
+                run = run with { VirtualClone = clone };
+                Save(run);
+                progress.Report("Iniciando a VM somente pelo clone para conferir a configuração inicial…");
+                await execute(runner, root,
+                    [whpx ? "boot-whpx" : "boot", qemu, clone], progress, token).ConfigureAwait(false);
+                var captures = Directory.GetDirectories(clone, "boot-*").Single();
+                run = run with { BootCaptures = captures };
+            }
+            run = run with { State = "Preparação concluída" };
+        }
+        catch (OperationCanceledException)
+        {
+            run = run with { State = "Cancelada", Error = "Operação cancelada. A imagem incompleta será removida." };
+        }
+        catch (Exception error)
+        {
+            run = run with { State = "Falha", Error = error.Message };
+        }
+        finally
+        {
+            try { Clean(run); }
+            catch (Exception error)
+            {
+                run = run with { State = "Falha na limpeza", Error = $"{run.Error} {error.Message}".Trim() };
+            }
+            Save(run);
+        }
+        return run;
+    }
+
+    internal static void ValidateFreeSpace(long free, long isoBytes, bool clone)
+    {
+        var required = LegacyImageSpec.RequiredTemporaryBytes(isoBytes, clone);
+        if (free < required)
+            throw new IOException($"Espaço temporário insuficiente. Reserve {required / 1073741824d:N1} GiB no volume de trabalho.");
+    }
+
+    private static string Number(long number) => number.ToString(CultureInfo.InvariantCulture);
+
+    private static string ReadResult(string output, string root)
+    {
+        const string prefix = "MD|result|";
+        var reported = output.Split('\n').LastOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..].Trim();
+        if (reported is null || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(reported)), root, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(Path.Combine(reported, "relatorio.json")) || !File.Exists(Path.Combine(reported, "target.qcow2")))
+            throw new InvalidDataException("O laboratório não entregou uma imagem verificada nesta sessão.");
+        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(reported, "relatorio.json")));
+        if (!report.RootElement.TryGetProperty("Success", out var success) || success.ValueKind != JsonValueKind.True)
+            throw new InvalidDataException("O relatório do motor não aprovou a imagem produzida.");
+        return reported;
+    }
+
+    private static async Task<string> ExecuteAsync(string executable, string root, string[] arguments, IProgress<string> progress,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(executable)!
+        };
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+        using var job = new ImageWorkerJob();
+        using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar o motor virtual.");
+        try { job.Attach(process); }
+        catch
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            throw;
+        }
+        var output = ReadOutputAsync(process.StandardOutput, progress);
+        var errors = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            File.WriteAllText(Path.Combine(root, "cancel"), "");
+            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+            catch (TimeoutException)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (process.HasExited) { }
+                await process.WaitForExitAsync().ConfigureAwait(false);
+            }
+            await Task.WhenAll(output, errors).ConfigureAwait(false);
+            throw;
+        }
+        var recorded = await output.ConfigureAwait(false);
+        var diagnostic = (await errors.ConfigureAwait(false)).Trim();
+        if (process.ExitCode != 0)
+            throw new IOException($"O ambiente virtual encerrou com código {process.ExitCode}. {diagnostic}");
+        return recorded;
+    }
+
+    private static async Task<string> ReadOutputAsync(StreamReader reader, IProgress<string> progress)
+    {
+        var output = new System.Text.StringBuilder();
+        var transfer = new Stopwatch();
+        long expectedBytes = 0;
+        while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            output.AppendLine(line);
+            if (line.StartsWith("MD|stage|", StringComparison.Ordinal))
+                progress.Report(line[9..]);
+            else if (line.StartsWith("MD|planned-bytes|", StringComparison.Ordinal))
+                long.TryParse(line["MD|planned-bytes|".Length..], CultureInfo.InvariantCulture, out expectedBytes);
+            else if (line.StartsWith("MD|guest|", StringComparison.Ordinal))
+            {
+                var guest = line[9..];
+                if (guest == "DEPLOY:partitions-start")
+                    progress.Report("Criando e formatando partições no disco virtual…");
+                else if (guest == "DEPLOY:apply-start")
+                    progress.Report("Aplicando Windows pelo DISM…");
+                else if (guest.StartsWith("DEPLOY:apply-percent ", StringComparison.Ordinal))
+                    progress.Report($"Aplicando Windows pelo DISM · {guest["DEPLOY:apply-percent ".Length..]}%");
+                else if (guest.StartsWith("DEPLOY:bcdboot", StringComparison.Ordinal) || guest.StartsWith("DEPLOY:bootsect", StringComparison.Ordinal))
+                    progress.Report("Configurando a inicialização Legacy BIOS…");
+                else if (guest.StartsWith("DEPLOY:recovery", StringComparison.Ordinal))
+                    progress.Report("Verificando configuração da recuperação…");
+                else if (guest.StartsWith("CLONE:progress bytes=", StringComparison.Ordinal) &&
+                    long.TryParse(guest["CLONE:progress bytes=".Length..], CultureInfo.InvariantCulture, out long bytes))
+                {
+                    double seconds = transfer.Elapsed.TotalSeconds;
+                    var speed = seconds > 0 ? bytes / seconds : 0;
+                    var remaining = speed > 0 && expectedBytes > bytes
+                        ? $" · cerca de {(expectedBytes - bytes) / speed / 60:N0} min restantes" : "";
+                    progress.Report($"Transferência virtual · {bytes / 1073741824d:N1} GiB · {speed / 1048576:N1} MiB/s{remaining}");
+                }
+                else if (guest == "CLONE:started")
+                    transfer.Restart();
+                else if (guest.StartsWith("CLONE:copied ", StringComparison.Ordinal))
+                    progress.Report("Transferência virtual concluída. Conferindo a imagem gravada…");
+            }
+        }
+        return output.ToString();
+    }
+
+    private static void VerifyEngine(string engine)
+    {
+        var manifestPath = Path.Combine(AppContext.BaseDirectory, "build-manifest.json");
+        if (!File.Exists(manifestPath))
+            throw new IOException("A publicação instalada precisa incluir o motor de preparação e o manifesto.");
+        using var manifest = JsonDocument.Parse(File.ReadAllText(manifestPath));
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in manifest.RootElement.GetProperty("Components").EnumerateArray())
+        {
+            string? relative = item.GetProperty("Path").GetString();
+            if (relative?.StartsWith("Engine/", StringComparison.OrdinalIgnoreCase) != true)
+                continue;
+            string child = relative[7..];
+            if (child.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') ||
+                part.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '-' or '_' or '+' or ','))) || !paths.Add(child))
+                throw new InvalidDataException("O manifesto do motor virtual contém caminhos inválidos.");
+            var path = Path.Combine(engine, child);
+            using var file = File.OpenRead(path);
+            if (file.Length != item.GetProperty("Bytes").GetInt64() ||
+                !string.Equals(Convert.ToHexString(SHA256.HashData(file)), item.GetProperty("Sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"O componente virtual {child} diverge da publicação.");
+        }
+        if (!paths.Contains("Runner/MasterDeploy.StorageLab.exe") || !paths.Contains("Qemu/qemu-system-x86_64.exe") ||
+            !paths.Contains("Qemu/qemu-img.exe") || !paths.SetEquals(Directory.EnumerateFiles(engine, "*", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(engine, file).Replace('\\', '/'))))
+            throw new InvalidDataException("A instalação do motor virtual está incompleta ou contém arquivos extras.");
+    }
+
+    private static bool HasWhpx()
+    {
+        try { return WHvGetCapability(0, out uint present, sizeof(uint), out _) == 0 && present != 0; }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+    }
+
+    private static void Clean(ImagePreparation run)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(run.Directory, "run-*", SearchOption.TopDirectoryOnly))
+        {
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("A pasta de uma execução foi redirecionada.");
+            foreach (var name in new[] { "lab-control.iso", "trace.raw", "expected-prefix.raw", "expected-partial.qcow2" })
+                File.Delete(Path.Combine(directory, name));
+            if (!string.Equals(directory, run.PreparedImage, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(directory, run.VirtualClone, StringComparison.OrdinalIgnoreCase))
+                File.Delete(Path.Combine(directory, "target.qcow2"));
+        }
+        File.Delete(Path.Combine(run.Directory, "cancel"));
+    }
+
+    private static void Save(ImagePreparation run)
+    {
+        var path = Path.Combine(run.Directory, "operation.json");
+        var temporary = path + ".tmp";
+        File.WriteAllText(temporary, JsonSerializer.Serialize(run, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temporary, path, overwrite: true);
+    }
+
+    [DllImport("WinHvPlatform.dll")]
+    private static extern int WHvGetCapability(int code, out uint value, uint size, out uint written);
+}

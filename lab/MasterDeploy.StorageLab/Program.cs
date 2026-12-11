@@ -22,6 +22,28 @@ internal static class Program
                     LabHost.RunCloneAsync(qemu, windowsIso, artifacts, deployment, args[0] == "clone-swap")
                         .GetAwaiter().GetResult();
                     return 0;
+                case ["legacy" or "legacy-whpx", var qemu, var iso, var workspace, var indexText, var bytesText, var hash]
+                    when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
+                    var spec = new MasterDeploy.Application.LegacyImageSpec(new(selectedBytes, 512, 512, 0), selectedIndex, hash);
+                    spec.Validate();
+                    iso = Path.GetFullPath(iso);
+                    using (var source = File.OpenRead(iso))
+                    {
+                        if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) != hash)
+                            throw new IOException("A ISO mudou depois da pré-verificação.");
+                        LabHost.RunAsync(qemu, iso, workspace, imageIndex: spec.ImageIndex, legacy: spec,
+                            useWhpx: args[0] == "legacy-whpx").GetAwaiter().GetResult();
+                    }
+                    return 0;
+                case ["guest-legacy", var indexText, var bytesText]
+                    when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
+                    return LabGuest.Deploy(selectedIndex, legacyBytes: selectedBytes);
+                case ["clone-whpx", var qemu, var windowsIso, var workspace, var deployment]:
+                    LabHost.RunCloneAsync(qemu, windowsIso, workspace, deployment, swap: false, useWhpx: true)
+                        .GetAwaiter().GetResult();
+                    return 0;
+                case ["guest-clone" or "guest-clone-swap", var bytesText] when long.TryParse(bytesText, out var selectedBytes):
+                    return LabGuest.TransferPreparedImage(args[0] == "guest-clone-swap", selectedBytes);
                 case ["guest-clone" or "guest-clone-swap"]:
                     return LabGuest.TransferPreparedImage(args[0] == "guest-clone-swap");
                 case ["guest-copy-swap"]:
@@ -38,6 +60,9 @@ internal static class Program
                     return 0;
                 case ["guest-smoke"]:
                     return LabGuest.Deploy(1, useWinPeImage: true);
+                case ["materialize-raw", var qemu, var run]:
+                    LabHost.MaterializeRawAsync(qemu, run).GetAwaiter().GetResult();
+                    return 0;
                 case ["boot" or "boot-whpx", var qemu, var run]:
                     LabHost.BootAsync(qemu, run, useWhpx: args[0] == "boot-whpx").GetAwaiter().GetResult();
                     return 0;

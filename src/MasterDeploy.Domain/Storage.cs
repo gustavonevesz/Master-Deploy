@@ -6,7 +6,7 @@ public sealed record DiskSnapshot(
     int Number, string Model, long Size, string Bus, string? UniqueId, string? Serial, string? DevicePath,
     bool? IsBoot, bool? IsSystem, bool? IsOffline, bool? IsReadOnly, bool? IsClustered,
     string? Health, string? Status, string? Style, IReadOnlyList<PartitionSnapshot> Partitions,
-    string? Manufacturer = null)
+    string? Manufacturer = null, int? LogicalSector = null, int? PhysicalSector = null)
 {
     public string Capacity => $"{Size / 1_000_000_000d:N1} GB / {Size / (double)(1L << 30):N1} GiB";
 }

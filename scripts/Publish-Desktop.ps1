@@ -1,6 +1,7 @@
-﻿param([string]$Dotnet = 'dotnet')
+param([string]$Dotnet = 'dotnet', [Parameter(Mandatory)][string]$QemuDistribution)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$qemuSource = (Resolve-Path -LiteralPath $QemuDistribution).ProviderPath
 Push-Location $root
 try {
     $status = & git status --porcelain --untracked-files=normal
@@ -26,6 +27,14 @@ try {
     }
     Publish-Project $desktop $output
     Publish-Project $auxiliary (Join-Path $output 'Executor')
+    Publish-Project 'lab/MasterDeploy.StorageLab' (Join-Path $output 'Engine/Runner')
+    $bundle = New-Item -ItemType Directory -Path (Join-Path $output 'Engine/Qemu')
+    $firmware = New-Item -ItemType Directory -Path (Join-Path $bundle.FullName 'share')
+    foreach ($name in @('qemu-system-x86_64.exe','qemu-img.exe','VERSION','COPYING','COPYING.LIB','README.rst')) {
+        Copy-Item -LiteralPath (Join-Path $qemuSource $name) -Destination $bundle.FullName
+    }
+    Get-ChildItem -LiteralPath $qemuSource -File -Filter '*.dll' | Copy-Item -Destination $bundle.FullName
+    Get-ChildItem -LiteralPath (Join-Path $qemuSource 'share') -File | Copy-Item -Destination $firmware.FullName
     $executables = @('MasterDeploy.Desktop.exe', 'Executor/MasterDeploy.Executor.exe')
     foreach ($file in $executables) {
         $exe = Get-Item -LiteralPath (Join-Path $output $file)

@@ -2,6 +2,9 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using MasterDeploy.Application;
 
 namespace MasterDeploy.StorageLab;
 
@@ -11,13 +14,15 @@ internal static partial class LabGuest
     private const string SystemVolume = @"S:\";
     private const string WindowsVolume = @"W:\";
 
-    internal static int Deploy(int imageIndex, bool useWinPeImage = false)
+    internal static int Deploy(int imageIndex, bool useWinPeImage = false, long? legacyBytes = null)
     {
         StartGuest();
+        long capacity = legacyBytes ?? DeployDiskBytes;
+        var layout = legacyBytes.HasValue ? PhysicalPlan.PreviewLayout(capacity) : null;
         var protectedDisk = Find(ProtectedSerial, TimeSpan.FromSeconds(30));
-        CheckBlocked("system", () => RequireTarget(protectedDisk, DeployDiskBytes));
+        CheckBlocked("system", () => RequireTarget(protectedDisk, capacity));
         var target = Find(TargetSerial, TimeSpan.FromSeconds(30));
-        RequireTarget(target, DeployDiskBytes);
+        RequireTarget(target, capacity);
 
         var sourceNames = useWinPeImage ? new[] { "boot.wim" } : new[] { "install.esd", "install.wim" };
         var media = DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.CDRom)
@@ -27,17 +32,26 @@ internal static partial class LabGuest
         RunTool("image-info", SystemTool("dism.exe"),
             ["/English", "/Get-ImageInfo", $"/ImageFile:{media}", $"/Index:{imageIndex}"]);
 
-        if (DriveInfo.GetDrives().Any(drive => drive.Name is SystemVolume or WindowsVolume))
+        if (DriveInfo.GetDrives().Any(drive => drive.Name is SystemVolume or WindowsVolume || layout is not null && drive.Name == @"R:\"))
             throw new IOException("As letras reservadas para o ensaio estão em uso.");
 
         var script = Path.Combine(Path.GetTempPath(), $"mdlab-{Guid.NewGuid():N}.txt");
         try
         {
-            File.WriteAllLines(script,
+            File.WriteAllLines(script, layout is null ?
             [
                 $"select disk {target.Number}", "clean", "convert mbr", "create partition primary size=550",
                 "format quick fs=ntfs label=LAB_SYSTEM", "active", "assign letter=S",
                 "create partition primary", "format quick fs=ntfs label=LAB_WINDOWS", "assign letter=W"
+            ] :
+            [
+                $"select disk {target.Number}", "clean", "convert mbr",
+                $"create partition primary size={layout[0].Size >> 20} offset={layout[0].Offset >> 10}",
+                "format quick fs=ntfs label=SYSTEM", "active", "assign letter=S",
+                $"create partition primary size={layout[1].Size >> 20} offset={layout[1].Offset >> 10}",
+                "format quick fs=ntfs label=WINDOWS", "assign letter=W",
+                $"create partition primary size={layout[2].Size >> 20} offset={layout[2].Offset >> 10}",
+                "format quick fs=ntfs label=RECOVERY", "assign letter=R"
             ]);
             VerifyDisk(target);
             RunTool("partitions", SystemTool("diskpart.exe"), ["/s", script]);
@@ -50,7 +64,8 @@ internal static partial class LabGuest
         void VerifyVolumes()
         {
             VerifyDisk(target);
-            if (VolumeDisk(SystemVolume) != target.Number || VolumeDisk(WindowsVolume) != target.Number)
+            if (VolumeDisk(SystemVolume) != target.Number || VolumeDisk(WindowsVolume) != target.Number ||
+                layout is not null && VolumeDisk(@"R:\") != target.Number)
                 throw new IOException("As partições do ensaio perderam o vínculo com o destino.");
         }
 
@@ -64,7 +79,7 @@ internal static partial class LabGuest
         {
             WriteLog($"DEPLOY:target-lost {error.InnerException?.Message}");
             var spare = Find(SpareSerial, TimeSpan.FromSeconds(60));
-            CheckBlocked("replacement", () => RequireTarget(spare, DeployDiskBytes));
+            CheckBlocked("replacement", () => RequireTarget(spare, capacity));
             WriteLog($"DEPLOY:swap-stopped disk={spare.Number} expected={target.Number}");
             return 0;
         }
@@ -82,8 +97,48 @@ internal static partial class LabGuest
         RunTool("bootsect", bootsect, ["/nt60", "S:", "/mbr"]);
         VerifyVolumes();
         RunTool("bcd", SystemTool("bcdedit.exe"), ["/store", @"S:\Boot\BCD", "/enum"]);
+        if (layout is not null)
+        {
+            if (new[] { SystemVolume, WindowsVolume, @"R:\" }.Any(root => new DriveInfo(root).DriveFormat != "NTFS"))
+                throw new IOException("O convidado não confirmou NTFS nas três partições do plano.");
+            if (!File.Exists(@"S:\bootmgr") || !File.Exists(@"S:\Boot\BCD") || !File.Exists(@"W:\Windows\System32\winload.exe"))
+                throw new IOException("A implantação não contém bootmgr, BCD e winload.exe.");
+            ConfigureRecovery(target, script, VerifyVolumes);
+        }
         WriteLog("DEPLOY:prepared");
         return 0;
+    }
+
+    private static void ConfigureRecovery(DiskIdentity target, string script, Action verifyVolumes)
+    {
+        const string winre = @"W:\Windows\System32\Recovery\Winre.wim";
+        const string recovery = @"R:\Recovery\WindowsRE";
+        const string reagent = @"W:\Windows\System32\ReAgentc.exe";
+        if (!File.Exists(winre) || !File.Exists(reagent))
+        {
+            WriteLog("DEPLOY:recovery-unavailable");
+            return;
+        }
+        verifyVolumes();
+        try
+        {
+            Directory.CreateDirectory(recovery);
+            File.Copy(winre, Path.Combine(recovery, "Winre.wim"));
+            RunTool("recovery", reagent, ["/setreimage", "/path", recovery, "/target", @"W:\Windows"], verifyVolumes);
+        }
+        catch (Exception error) when (error is IOException or Win32Exception)
+        {
+            verifyVolumes();
+            WriteLog($"DEPLOY:recovery-warning {error.Message.ReplaceLineEndings(" ")}");
+            return;
+        }
+        try
+        {
+            File.WriteAllLines(script, [$"select disk {target.Number}", "select partition 3", "remove letter=R", "set id=27"]);
+            verifyVolumes();
+            RunTool("recovery-type", SystemTool("diskpart.exe"), ["/s", script]);
+        }
+        finally { File.Delete(script); }
     }
 
     private static void VerifyDisk(DiskIdentity target)
@@ -119,7 +174,7 @@ internal static partial class LabGuest
             Console.WriteLine($"{stage} {argument}");
 
         using var process = Process.Start(info) ?? throw new IOException($"Não foi possível iniciar {stage}.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stdout = ReadToolOutputAsync(process.StandardOutput, stage);
         var stderr = process.StandardError.ReadToEndAsync();
         WriteLog($"DEPLOY:{stage}-start");
         try
@@ -152,6 +207,26 @@ internal static partial class LabGuest
 
         if (process.ExitCode != 0)
             throw new IOException($"{stage} encerrou com código {process.ExitCode}.");
+    }
+
+    private static async Task<string> ReadToolOutputAsync(StreamReader reader, string stage)
+    {
+        var output = new System.Text.StringBuilder();
+        int lastPercent = -1;
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            output.AppendLine(line);
+            if (stage != "apply")
+                continue;
+            var match = Regex.Match(line, @"(\d{1,3}(?:\.\d+)?)%");
+            if (match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out double value) && value is >= 0 and <= 100 && (int)value > lastPercent)
+            {
+                lastPercent = (int)value;
+                WriteLog($"DEPLOY:apply-percent {lastPercent}");
+            }
+        }
+        return output.ToString();
     }
 
     private sealed class DestinationLostException(Exception error) : IOException("O disco autorizado foi perdido durante a aplicação.", error);

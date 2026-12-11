@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../src/MasterDeploy.Application/MasterDeploy.Application.csproj" />
     <PackageReference Include="LTRData.DiscUtils.Fat" Version="1.0.92" />
     <PackageReference Include="LTRData.DiscUtils.Iso9660" Version="1.0.92" />
   </ItemGroup>

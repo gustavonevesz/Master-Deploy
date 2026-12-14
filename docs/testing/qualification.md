@@ -62,3 +62,27 @@ Use uma estação de bancada separada da estação em uso. Inicialize a bancada 
 4. Grave todos os setores, inclusive zeros, pelo mesmo handle. Revalide antes de cada bloco, interrompa diante de perda de identidade ou erro de E/S e impeça reabertura automática. Sincronize os dados, releia e compare toda a capacidade pelo mesmo handle e só então libere os volumes. Se houver escrita parcial, registre o estado e reserve o SSD para inspeção.
 
 5. Arquive a intenção, a sincronização, a comparação dos dados relidos e o inventário final. Com a operação encerrada, retire o SSD com segurança. Instale-o no computador de destino em SATA e selecione Legacy BIOS e o SSD preparado como unidade de boot. Retire ISO, pendrive e outras mídias de inicialização. Confirme a tela de região e, em seguida, verifique WinRE. Em uma rodada separada e autorizada, simule a perda do SSD em bancada e confirme a interrupção, a ausência de reabertura automática e a necessidade de nova autorização. Arquive as evidências separadamente.
+
+## Revisão de prontidão física da 0.1.13
+
+O pacote 0.1.13 consolida a Golden Image adaptável e mantém o comando **Criar SSD** desativado. O auxiliar elevado oferece a pré-verificação em leitura. A entrada de gravação também bloqueia a chamada antes de abrir um handle gravável ou bloquear volumes.
+
+| Controle | Estado e limite |
+| --- | --- |
+| Identidade e proteção | A pré-verificação cruza inventário, interface, partições, volumes e caminhos críticos. O adaptador físico usa caminho de interface, série comunicada pelo storage, número auxiliar, capacidade e alinhamento pelo handle. A bancada deve provar que a ponte expõe uma identidade do SSD que muda com a mídia. Série da ponte, modelo e número do Windows isolados são insuficientes. |
+| Autorização | A sessão tipada e de uso único atualmente protege a consulta em leitura. A futura rota de gravação precisa vincular autorização, identidade, geometria e selo da imagem derivada à sessão privilegiada. O gate atual permanece obrigatório. |
+| Exclusividade | O código do adaptador confere GUID e extensão, bloqueia cada volume antes de desmontar e mantém os handles. Falhas fecham os handles. A bancada deve exercitar volume ocupado e verificar o vínculo após cada mudança de topologia. |
+| Transferência e interrupção | O núcleo verifica o SHA-256 da origem e usa um único handle com revalidação por bloco. Escreve a capacidade lógica inteira, inclusive zeros do RAW esparso. A primeira perda de identidade ou falha de E/S encerra a sessão. Qualquer escrita parcial exige inspeção e uma nova autorização. |
+| Persistência e verificação | O código prevê write-through, flush e comparação de todos os bytes relidos pelo mesmo handle. Uma leitura independente após remoção segura, reconexão e nova identificação deve verificar o SHA-256 do destino completo. Essa segunda etapa ainda depende da homologação. |
+| Diário | Há intenção durável antes do primeiro bloco e registro do sucesso ou da falha no trecho de transferência. A rota futura precisa cobrir também falhas de abertura e de lock, última etapa, faixa confirmada ou incerta na interrupção e os hashes da verificação independente. |
+
+### Ensaio do adaptador USB/SATA
+
+1. Use bancada isolada, com o Windows de trabalho em disco protegido, o adaptador identificado e dois SSDs descartáveis fisicamente etiquetados. Registre a topologia USB, identificadores comunicados, capacidade, geometria, extents e hashes de controle do substituto. Faça a rodada inicial só em leitura, incluindo reconexão e troca no mesmo adaptador, quando suportada. Uma identidade que persiste após trocar a mídia reprova o adaptador para gravação.
+2. Após autorização específica e disponibilização da rota de escrita, execute primeiro o caso de volume ocupado. O lock deve falhar antes do primeiro setor gravado. Para o caso de sucesso, use alvo previamente preenchido, inclusive nas regiões zeradas do RAW. Confira os zeros por releitura, faça flush e verifique os setores pelo handle original. Em nova sessão só em leitura, após remoção segura e reconexão, confirme identidade e compare o SHA-256 de toda a capacidade com o selo.
+3. Em rodadas descartáveis separadas, desconecte durante a escrita e durante a verificação. Depois, substitua pela segunda unidade, incluindo cenário em que o Windows reaproveite o número ou que a ponte apresente a mesma identidade. O esperado é falha, encerramento do handle, registro da faixa incerta, ausência de reabertura automática e preservação do substituto e dos discos protegidos. Compare os hashes de controle. Tente a troca atrás da mesma ponte apenas se a bancada e o adaptador suportarem esse procedimento.
+4. Somente após passar nos controles, teste o boot do SSD gravado em SATA no equipamento de destino, em Legacy BIOS, sem mídia de instalação. Registre a tela inicial do Windows e o estado do WinRE.
+
+### Tempos
+
+A adaptação histórica do QCOW2 de 120.034.123.776 bytes levou 19 min 59 s no ensaio virtual. Esse resultado foi reaproveitado na 0.1.13. O teste de configuração inicial em VM levou cerca de 10 minutos. A transferência e a verificação físicas seguem sem medição nesta estação. A uma taxa sustentada hipotética de 80 a 160 MB/s, cada passagem completa do dispositivo de 120,03 GB leva cerca de 12,5 a 25 minutos. Uma escrita e uma releitura levam 25 a 50 minutos nessa hipótese, além de validação da origem, flush e eventual releitura independente após reconexão.

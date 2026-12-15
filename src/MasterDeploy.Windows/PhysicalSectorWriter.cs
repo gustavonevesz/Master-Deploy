@@ -16,15 +16,36 @@ internal static class PhysicalSectorWriter
     internal static void DemandAuthorization() =>
         throw new InvalidOperationException("A primeira gravação física requer autorização e homologação em estação isolada.");
 
+    internal static PhysicalWritePermit BindReadOnlyWitness(PhysicalPlan plan, DiskGeometry geometry,
+        SectorImageSeal seal, string approvedImageSha256, DateTimeOffset now)
+    {
+        plan.Validate(plan.Id, now);
+        seal.Validate(plan.Source, geometry, approvedImageSha256);
+        if (StorageVolumes.ObserveGeometry(plan.Target) != geometry)
+            throw new IOException("A geometria do SSD mudou antes da autorização.");
+
+        var handle = StorageVolumes.OpenDevice(plan.Target.DevicePath!, 0, 7, 0);
+        try
+        {
+            var witness = new PhysicalDisk(handle, plan.Target, geometry, []);
+            witness.Revalidate();
+            return new PhysicalWritePermit(plan, geometry, seal, witness.Revalidate, witness);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
     internal static async Task TransferAsync(PhysicalPlan plan, DiskGeometry geometry, string rawPath,
-        SectorImageSeal seal, string authorizedImageSha256, CancellationToken token, IProgress<long>? progress = null)
+        SectorImageSeal seal, PhysicalWritePermit permit, CancellationToken token, IProgress<long>? progress = null)
     {
         DemandAuthorization(); // This gate precedes opening any write handle, locking, dismounting or journaling a write.
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("O executor exige a elevação administrativa.");
-        plan.Validate(plan.Id, DateTimeOffset.UtcNow);
-        seal.Validate(plan.Source, geometry, authorizedImageSha256);
+        permit.Consume(plan, geometry, seal, DateTimeOffset.UtcNow);
         if (!Path.IsPathFullyQualified(rawPath) || rawPath.StartsWith(@"\\", StringComparison.Ordinal) ||
             !string.Equals(Path.GetExtension(rawPath), ".raw", StringComparison.OrdinalIgnoreCase) ||
             geometry.Bytes != plan.Target.Size)
@@ -32,47 +53,73 @@ internal static class PhysicalSectorWriter
 
         var storage = new WindowsStorage();
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var journalFolder = Path.Combine(profile, "MasterDeploy", "PhysicalTransfers");
+        var stateBeforeJournal = await storage.ReadAsync(token);
+        var applicationData = Path.Combine(profile, "MasterDeploy");
+        var journalFolder = Path.Combine(applicationData, "PhysicalTransfers");
+        var directory = Directory.Exists(journalFolder) ? journalFolder : applicationData;
+        var journalVolume = StorageVolumes.Observe("Diário da gravação", directory);
+        if ((File.GetAttributes(applicationData) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
+            StoragePreflight.Recheck(plan.Target, stateBeforeJournal).Safety != DiskSafety.ReadOnlyInventory ||
+            journalVolume.Issue is not null || journalVolume.Disks.Length == 0 ||
+            journalVolume.Disks.Contains(plan.Target.Number) ||
+            journalVolume.Disks.Any(number => stateBeforeJournal.Disks.Count(disk => disk.Number == number) != 1))
+            throw new IOException("Não foi possível garantir o armazenamento protegido do diário.");
         Directory.CreateDirectory(journalFolder);
-        using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var journal = new FileStream(Path.Combine(journalFolder, $"{plan.Id:N}.jsonl"),
-            FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
-        var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
-        if (evidence.IdentificationIssues.Count != 0)
-            throw new InvalidOperationException(string.Join(" ", evidence.IdentificationIssues));
-        var state = await storage.ReadAsync(token);
-        var protectedPaths = evidence.ProtectedPaths.Append(StorageVolumes.Observe("Origem RAW", rawPath))
-            .Append(StorageVolumes.Observe("Diário da gravação", journalFolder)).ToArray();
-        var volumes = StorageVolumes.ObserveTargetVolumes(plan.Target, state);
-        var issues = TargetProtection.FindIssues(plan.Target, state, StorageVolumes.ObserveInterface(plan.Target), protectedPaths, volumes);
-        if (issues.Count != 0)
-            throw new InvalidOperationException(string.Join(" ", issues));
-
-        void Record(string stage, string? detail = null)
-        {
-            var data = JsonSerializer.SerializeToUtf8Bytes(new { plan.Id, At = DateTimeOffset.UtcNow, Stage = stage, Detail = detail });
-            journal.Write(data);
-            journal.WriteByte((byte)'\n');
-            journal.Flush(flushToDisk: true);
-        }
-
-        using var destination = PhysicalDisk.Open(plan.Target, geometry, volumes);
-        bool started = false;
+        using var journal = new PhysicalTransferJournal(Path.Combine(journalFolder, $"{plan.Id:N}.jsonl"), plan.Id);
+        JournaledSectorTransfer? transfer = null;
         try
         {
-            SectorTransfer.CopyAndVerify(source, geometry.Bytes, geometry.LogicalSector, seal.Sha256, destination, () =>
-            {
-                Record("Intenção de gravação", JsonSerializer.Serialize(new { plan.Target, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256 }));
-                started = true;
-            }, token, progress);
-            Record("Gravação persistida e verificada");
+            journal.Record("Validando destino e origem", detail: JsonSerializer.Serialize(
+                new { plan.Target, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256 }));
+            using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
+            if (evidence.IdentificationIssues.Count != 0)
+                throw new InvalidOperationException(string.Join(" ", evidence.IdentificationIssues));
+            var state = await storage.ReadAsync(token);
+            var protectedPaths = evidence.ProtectedPaths.Append(StorageVolumes.Observe("Origem RAW", rawPath))
+                .Append(StorageVolumes.Observe("Diário da gravação", journalFolder)).ToArray();
+            var volumes = StorageVolumes.ObserveTargetVolumes(plan.Target, state);
+            var issues = TargetProtection.FindIssues(plan.Target, state, StorageVolumes.ObserveInterface(plan.Target), protectedPaths, volumes);
+            if (issues.Count != 0)
+                throw new InvalidOperationException(string.Join(" ", issues));
+
+            token.ThrowIfCancellationRequested();
+            permit.DemandLiveIdentity();
+            journal.Record("Abrindo destino e bloqueando volumes");
+            using var destination = PhysicalDisk.Open(plan.Target, geometry, volumes, permit.DemandLiveIdentity);
+            transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes);
+            SectorTransfer.CopyAndVerify(source, geometry.Bytes, geometry.LogicalSector, seal.Sha256, transfer,
+                () => transfer.Record("Intenção de gravação"), token, progress, transfer.ConfirmRead);
+            transfer.Record("Gravação e releitura pelo handle concluídas");
         }
         catch (Exception error)
         {
-            try { Record(started ? "Inspeção necessária. Escrita interrompida." : "Falha antes da escrita", error.Message); }
+            try
+            {
+                if (transfer is null)
+                    journal.Record("Falha antes da transferência", detail: error.Message);
+                else
+                    transfer.Record("Sessão interrompida", error.Message);
+            }
             catch (Exception journalError) { throw new AggregateException(error, journalError); }
             throw;
         }
+    }
+
+    internal static async Task<string> VerifyAfterReconnectAsync(DiskSnapshot previouslyAuthorized, DiskSnapshot selectedNow,
+        DiskGeometry geometry, string isoPath, string expectedRawSha256, CancellationToken token)
+    {
+        geometry.ValidateLegacy();
+        if (!StoragePolicy.SameDisk(previouslyAuthorized, selectedNow) || selectedNow.Size != geometry.Bytes)
+            throw new InvalidDataException("O dispositivo reconectado diverge do SSD autorizado.");
+        var check = await PhysicalPreflightReader.ReadAsync(selectedNow, isoPath, token, checkRecovery: true);
+        if (check.IdentificationIssues.Count != 0)
+            throw new IOException(string.Join(" ", check.IdentificationIssues));
+        token.ThrowIfCancellationRequested();
+        using var handle = StorageVolumes.OpenDevice(selectedNow.DevicePath!, 0x80000000, 3, 0);
+        using var disk = new PhysicalDisk(handle, selectedNow, geometry, []);
+        return SectorTransfer.VerifyReadback(disk, geometry.Bytes, geometry.LogicalSector, expectedRawSha256, token);
     }
 
     private sealed class PhysicalDisk(SafeFileHandle disk, DiskSnapshot target, DiskGeometry geometry,
@@ -82,18 +129,21 @@ internal static class PhysicalSectorWriter
         private const uint GetDeviceNumber = 0x002d1080, QueryProperty = 0x002d1400;
         private const uint LockVolume = 0x00090018, DismountVolume = 0x00090020;
 
-        public static PhysicalDisk Open(DiskSnapshot target, DiskGeometry expected, TargetVolumeObservation volumes)
+        public static PhysicalDisk Open(DiskSnapshot target, DiskGeometry expected, TargetVolumeObservation volumes, Action verifyHeldIdentity)
         {
             var path = target.DevicePath ?? throw new IOException("O SSD não tem interface física verificável.");
             var acquired = new List<SafeFileHandle>();
             SafeFileHandle? writer = null;
             try
             {
+                verifyHeldIdentity();
                 writer = StorageVolumes.OpenDevice(path, ReadWrite, ShareReadWrite, WriteThrough);
                 var destination = new PhysicalDisk(writer, target, expected, acquired);
                 destination.Revalidate();
                 foreach (var volume in volumes.Volumes)
                 {
+                    verifyHeldIdentity();
+                    destination.Revalidate();
                     var volumePath = volume.GuidPath ?? throw new IOException("O volume não tem GUID verificável.");
                     var handle = StorageVolumes.OpenDevice(volumePath, ReadWrite, ShareReadWrite, 0);
                     acquired.Add(handle);
@@ -101,6 +151,8 @@ internal static class PhysicalSectorWriter
                     CheckExtent(handle, target.Number, partition);
                     Control(handle, LockVolume);
                     CheckExtent(handle, target.Number, partition);
+                    verifyHeldIdentity();
+                    destination.Revalidate();
                     Control(handle, DismountVolume);
                 }
                 destination.Revalidate();

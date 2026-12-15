@@ -20,7 +20,7 @@ Os dois formatos SAT retornaram os mesmos 512 bytes em cada coleta. O WWN retorn
 
 A chegada do Kingston foi observada no inventário e junto a eventos WMI de chegada. Essa assinatura WMI é genérica e precisa ser correlacionada ao inventário. Ela não substitui a notificação por handle no executor. [Eventos WMI](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-devicechangeevent)
 
-A rota SAT é viável para distinguir o par nesta estação. A reconexão do KingFast ainda precisa confirmar a estabilidade da série ATA no mesmo conjunto. Antes da homologação de gravação, a porta SAT precisa ser integrada ao auxiliar privilegiado, com validação da sessão no mesmo handle e ensaio de perda e substituição. A aprovação depende dessa integração e da comprovação das proteções, com autorização própria para a operação destrutiva.
+A rota SAT é viável para distinguir o par nesta estação. Na reconexão do KingFast na mesma ponte e porta, os dois comandos SAT voltaram a informar a série ATA terminada em `0012`. O SHA-256 da série completa e o dos 512 bytes do ATA IDENTIFY coincidiram com os da leitura inicial. Antes da homologação de gravação, a porta SAT precisa ser integrada ao auxiliar privilegiado, com validação da sessão no mesmo handle e ensaio de perda e substituição. A aprovação depende dessa integração e da comprovação das proteções, com autorização própria para a operação destrutiva.
 
 ## Mecanismos e limites
 

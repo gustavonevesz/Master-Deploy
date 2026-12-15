@@ -13,6 +13,19 @@ namespace MasterDeploy.Windows;
 
 public sealed record PhysicalCheckResult(PhysicalPreflight? Preflight, string Status, string? Issue);
 
+public sealed record PhysicalArtifactRequest(PhysicalPlan Plan, string RawPath, PhysicalWriteChallenge? Receipt = null);
+
+public sealed record PhysicalWriteChallenge(Guid Operation, Guid Nonce, DateTimeOffset Expires,
+    PhysicalMediaIdentity Identity, DiskGeometry Geometry, SectorImageSeal Seal)
+{
+    internal bool Matches(PhysicalPlan plan, DiskGeometry geometry, SectorImageSeal seal,
+        PhysicalMediaIdentity observed, Guid approval, DateTimeOffset now) =>
+        Operation == plan.Id && Nonce != Guid.Empty && approval == Nonce && now < Expires &&
+        Geometry == geometry && Seal == seal && Identity == observed;
+}
+
+public sealed record PhysicalOperationFrame(string Status, string Message, PhysicalWriteChallenge? Challenge = null);
+
 public static class PhysicalProtocol
 {
     private const int MaximumMessageBytes = 256 * 1024;
@@ -103,6 +116,12 @@ public static class PhysicalProtocol
             throw new InvalidDataException("A versão do executável auxiliar diverge do manifesto.");
     }
 
+    internal static void RequireOperationalDirectory(string path)
+    {
+        var directory = new DirectoryInfo(path);
+        RequireSafeEntry(directory, directory.GetAccessControl());
+    }
+
     private static void RequireSafeEntry(FileSystemInfo entry, System.Security.AccessControl.FileSystemSecurity security)
     {
         if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -159,6 +178,39 @@ public static class PhysicalProtocol
             throw new InvalidDataException("O processo conectado não é o auxiliar iniciado pelo aplicativo.");
         await WriteAsync(pipe, plan, timeout.Token).ConfigureAwait(false);
         return await ReadAsync<PhysicalCheckResult>(pipe, timeout.Token).ConfigureAwait(false);
+    }
+
+    public static async Task<PhysicalOperationFrame> RequestArtifactAsync(PhysicalArtifactRequest request,
+        Func<PhysicalWriteChallenge, Task<bool>>? confirm, CancellationToken token)
+    {
+        var helper = await Task.Run(TrustedHelperPath, token).ConfigureAwait(false);
+        using var pipe = OpenPipe(request.Plan.Id);
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(TimeSpan.FromMinutes(10));
+        var start = new ProcessStartInfo(helper)
+        {
+            UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(helper)!
+        };
+        start.ArgumentList.Add(request.Plan.Id.ToString("N"));
+        start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        start.ArgumentList.Add(request.Receipt is null ? "transferir" : "verificar");
+        using var process = await Task.Run(() => StartElevated(start), token).ConfigureAwait(false);
+        if (process is null)
+            return new("UacRecusado", "A elevação administrativa foi recusada.");
+        await pipe.WaitForConnectionAsync(handshake.Token).ConfigureAwait(false);
+        if (PeerProcessId(pipe, server: false) != process.Id)
+            throw new InvalidDataException("O processo conectado não é o auxiliar iniciado pelo aplicativo.");
+        await WriteAsync(pipe, request, handshake.Token).ConfigureAwait(false);
+        var frame = await ReadAsync<PhysicalOperationFrame>(pipe, handshake.Token).ConfigureAwait(false);
+        if (frame.Status == "VerificacaoIniciada")
+            return await ReadAsync<PhysicalOperationFrame>(pipe, token).ConfigureAwait(false);
+        if (frame.Status != "AguardandoAutorizacao" || frame.Challenge is not { } challenge)
+            return frame;
+
+        bool accepted = confirm is not null && await confirm(challenge).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        await WriteAsync(pipe, accepted ? challenge.Nonce : Guid.Empty, handshake.Token).ConfigureAwait(false);
+        return await ReadAsync<PhysicalOperationFrame>(pipe, token).ConfigureAwait(false);
     }
 
     private static Process? StartElevated(ProcessStartInfo start)

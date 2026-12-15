@@ -33,6 +33,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private IReadOnlyList<PlannedPartition>? physicalLayout;
     private long physicalRevision;
     private ImagePreparation? imagePreparation;
+    private (string RawPath, PhysicalWriteChallenge Challenge)? completedWrite;
 
     internal static DiskSnapshot InternalDisk { get; } = new(0, "Sistema virtual", 512 * GiB, "NVMe",
         "synthetic-system-id", "MD-SYSTEM", "synthetic/system", true, true, false, false, false, "Healthy", "Online", "GPT", []);
@@ -65,6 +66,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             (IsoImages.WindowsVersion != 11 || Firmware == Firmwares[0]));
         CheckPhysical = new ActionCommand(() => CheckPhysicalAsync(false), CanCheckPhysical);
         PrepareImage = new ActionCommand(PrepareImageAsync, CanCheckPhysical);
+        CreatePhysical = new ActionCommand(() => RunPhysicalArtifactAsync(false), CanCheckPhysical);
+        VerifyPhysical = new ActionCommand(() => RunPhysicalArtifactAsync(true), () => completedWrite is not null && CanCheckPhysical());
         CheckAsAdministrator = new ActionCommand(() => CheckPhysicalAsync(true), CanCheckPhysical);
         Cancel = new ActionCommand(() => (running ?? checkingPhysical)?.Cancel(), () => !CanConfigure);
         ReloadHistory();
@@ -103,9 +106,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public bool IsBusyOperation => !CanConfigure;
     public bool IsPhysicalProfile => Mode == Modes[0] && Firmware == Firmwares[1] && IsoImages.WindowsVersion == 10;
     public string PhysicalStatus { get; private set; } = "";
-    public string PhysicalWriteBlock => PhysicalPreflight.WriteBlock;
     public ICommand CheckPhysical { get; }
     public ICommand PrepareImage { get; }
+    public ICommand CreatePhysical { get; }
+    public ICommand VerifyPhysical { get; }
     public bool ValidateVirtualClone { get; set; }
     public string ImagePreparationStatus { get; private set; } = "";
     public string PreparedSourceDescription { get; private set; } = "";
@@ -409,6 +413,82 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     {
         ImagePreparationStatus = status;
         Changed(nameof(ImagePreparationStatus));
+    }
+
+    private async Task RunPhysicalArtifactAsync(bool verify)
+    {
+        if (!CanCheckPhysical() || SelectedDevice is not { Disk: var disk } || IsoImages.Selected is not { } iso)
+            return;
+        var receipt = verify ? completedWrite : null;
+        string rawPath;
+        if (receipt is { } previous)
+            rawPath = previous.RawPath;
+        else
+        {
+            var picker = new OpenFileDialog
+            {
+                Title = "Selecionar imagem RAW já preparada e selada",
+                Filter = "Imagem de setores RAW (*.raw)|*.raw",
+                CheckFileExists = true
+            };
+            if (picker.ShowDialog() != true)
+                return;
+            rawPath = picker.FileName;
+        }
+
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        checkingPhysical = cancellation;
+        Changed(nameof(CanConfigure));
+        Changed(nameof(IsBusyOperation));
+        var revision = storageSession.NotificationRevision;
+        try
+        {
+            SetPhysicalStatus("Validando a ISO e a seleção do SSD…");
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            if (revision != storageSession.NotificationRevision)
+                throw new IOException("O Windows registrou uma mudança de disco. Selecione o SSD novamente.");
+            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow);
+            SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
+                "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
+            var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge),
+                verify ? null : Confirm, cancellation.Token);
+            if (result is { Status: "Gravado", Challenge: { } challenge })
+                completedWrite = (rawPath, challenge);
+            SetPhysicalStatus(result.Message);
+
+            Task<bool> Confirm(PhysicalWriteChallenge challenge) =>
+                System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (revision != storageSession.NotificationRevision || cancellation.IsCancellationRequested ||
+                        challenge.Operation != plan.Id || challenge.Geometry.Bytes != disk.Size)
+                        return false;
+                    var description = $"SSD externo: {disk.Model} · {challenge.Geometry.Bytes:N0} bytes\n" +
+                        $"Identidade: {challenge.Identity.Source} · final da série ou WWN {challenge.Identity.SerialSuffix}\n" +
+                        $"Identificador da sessão: {challenge.Identity.Key[..12]}\n" +
+                        $"SHA-256 do RAW: {challenge.Seal.Sha256}\n\n" +
+                        "Todos os dados neste SSD serão apagados. Autoriza esta gravação em bancada isolada?";
+                    bool confirmed = System.Windows.MessageBox.Show(description, "Autorizar gravação física",
+                        System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning,
+                        System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
+                    if (confirmed)
+                        SetPhysicalStatus("Verificando o RAW, gravando e relendo o SSD. Mantenha o dispositivo conectado.");
+                    return confirmed && revision == storageSession.NotificationRevision;
+                }).Task;
+        }
+        catch (OperationCanceledException)
+        {
+            SetPhysicalStatus("Operação interrompida. Consulte o diário antes de usar o SSD.");
+        }
+        catch (Exception error)
+        {
+            SetPhysicalStatus(error.Message);
+        }
+        finally
+        {
+            checkingPhysical = null;
+            Changed(nameof(CanConfigure));
+            Changed(nameof(IsBusyOperation));
+        }
     }
 
     private async Task CheckPhysicalAsync(bool administrator)

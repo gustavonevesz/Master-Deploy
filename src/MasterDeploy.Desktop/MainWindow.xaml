@@ -169,13 +169,13 @@
               <Button Content="Pré-verificar implantação" Command="{Binding CheckPhysical}" Margin="0,0,8,8" />
               <Button Content="Revalidar com UAC" Command="{Binding CheckAsAdministrator}" Margin="0,0,8,8" />
               <Button Content="Preparar imagem" Command="{Binding PrepareImage}" Margin="0,0,8,8" />
-              <Button Content="Criar SSD" IsEnabled="False" Margin="0,0,8,8" />
+              <Button Content="Criar SSD" Command="{Binding CreatePhysical}" Margin="0,0,8,8" />
+              <Button Content="Verificar SSD gravado" Command="{Binding VerifyPhysical}" Margin="0,0,8,8" />
             </WrapPanel>
             <CheckBox Content="Validar a cópia e o boot em outra VM" IsChecked="{Binding ValidateVirtualClone}"
                       IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
             <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding PreparedSourceDescription}" TextWrapping="Wrap" />
             <TextBlock Text="{Binding ImagePreparationStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,4" />
-            <TextBlock Text="{Binding PhysicalWriteBlock}" TextWrapping="Wrap" Foreground="{StaticResource SimulationNoticeForeground}" />
             <TextBlock Text="{Binding PhysicalStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,0" />
           </StackPanel>
           <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding SimulationStatus}" TextWrapping="Wrap"

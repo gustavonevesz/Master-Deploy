@@ -3,7 +3,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
     <Product>Master Deploy</Product>
-    <Version>0.1.14</Version>
+    <Version>0.1.15</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../MasterDeploy.Windows/MasterDeploy.Windows.csproj" />

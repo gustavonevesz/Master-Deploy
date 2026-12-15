@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="../MasterDeploy.Application/MasterDeploy.Application.csproj" />
     <InternalsVisibleTo Include="MasterDeploy.Tests" />
+    <InternalsVisibleTo Include="MasterDeploy.Executor" />
     <EmbeddedResource Include="ReadStorage.ps1" LogicalName="MasterDeploy.ReadStorage.ps1" />
   </ItemGroup>
 </Project>

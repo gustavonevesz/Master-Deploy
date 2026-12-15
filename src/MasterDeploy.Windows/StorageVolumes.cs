@@ -91,6 +91,18 @@ public static class StorageVolumes
         try
         {
             using var item = OpenMetadata(path, BackupSemantics);
+            return ObserveOpened(role, item);
+        }
+        catch (Exception error) when (error is IOException or Win32Exception or ArgumentException or OverflowException)
+        {
+            return new(role, [], error.Message);
+        }
+    }
+
+    internal static StoragePathEvidence ObserveOpened(string role, SafeFileHandle item)
+    {
+        try
+        {
             var finalPath = new StringBuilder(512);
             uint length = GetFinalPathNameByHandleW(item, finalPath, (uint)finalPath.Capacity, VolumeNameGuid);
             if (length >= finalPath.Capacity)

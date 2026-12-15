@@ -100,12 +100,15 @@ internal static class PhysicalSectorWriter
         }
         catch (Exception error)
         {
+            var detail = destination.ConnectionLossReason is { } reason
+                ? $"{error.Message} | Continuidade: {reason}"
+                : error.Message;
             try
             {
                 if (transfer is null)
-                    journal.Record("Falha antes da transferência", detail: error.Message);
+                    journal.Record("Falha antes da transferência", detail: detail);
                 else
-                    transfer.Record("Sessão interrompida", error.Message);
+                    transfer.Record("Sessão interrompida", detail);
             }
             catch (Exception journalError) { throw new AggregateException(error, journalError); }
             throw;
@@ -143,6 +146,7 @@ internal static class PhysicalSectorWriter
 
         internal PhysicalMediaIdentity Identity { get; }
         internal CancellationToken Disconnected => continuity.Token;
+        internal string? ConnectionLossReason => continuity.LossReason;
 
         internal void DemandConnection() => continuity.Demand();
 
@@ -208,9 +212,9 @@ internal static class PhysicalSectorWriter
                 RecheckInterface();
                 continuity.Match(Identity, NativeMediaIdentity.Read(disk, route));
             }
-            catch
+            catch (Exception error)
             {
-                continuity.Invalidate();
+                continuity.Invalidate($"Falha na revalidação: {error.Message}");
                 throw;
             }
         }
@@ -248,17 +252,39 @@ internal static class PhysicalSectorWriter
         public void Write(long offset, ReadOnlySpan<byte> data)
         {
             continuity.Demand();
-            RandomAccess.Write(disk, data, offset);
+            try { RandomAccess.Write(disk, data, offset); }
+            catch (Exception error)
+            {
+                continuity.Invalidate($"Falha de escrita no offset {offset}: {error.Message}");
+                throw;
+            }
         }
         public int Read(long offset, Span<byte> data)
         {
             continuity.Demand();
-            return RandomAccess.Read(disk, data, offset);
+            try
+            {
+                int bytes = RandomAccess.Read(disk, data, offset);
+                if (bytes != data.Length)
+                    throw new IOException($"Leitura incompleta no offset {offset}.");
+                continuity.Demand();
+                return bytes;
+            }
+            catch (Exception error)
+            {
+                continuity.Invalidate($"Falha de leitura no offset {offset}: {error.Message}");
+                throw;
+            }
         }
         public void Flush()
         {
             Revalidate();
-            RandomAccess.FlushToDisk(disk);
+            try { RandomAccess.FlushToDisk(disk); }
+            catch (Exception error)
+            {
+                continuity.Invalidate($"Falha no flush: {error.Message}");
+                throw;
+            }
             continuity.Demand();
         }
         public void Dispose()

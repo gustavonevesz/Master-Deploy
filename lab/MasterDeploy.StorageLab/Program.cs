@@ -16,8 +16,8 @@ internal static class Program
                 case ["sparse-clone", var rawSource, var manifestFile, var manifestHash, var cloneArtifacts]:
                     LabSparseClone.Clone(rawSource, manifestFile, manifestHash, cloneArtifacts);
                     return 0;
-                case ["boot-sparse", var bootQemu, var bootRun, var bootManifest, var bootManifestHash]:
-                    LabHost.BootSparseAsync(bootQemu, bootRun, bootManifest, bootManifestHash).GetAwaiter().GetResult();
+                case ["boot-sparse" or "winre-sparse", var bootQemu, var bootRun, var bootManifest, var bootManifestHash]:
+                    LabHost.BootSparseAsync(bootQemu, bootRun, bootManifest, bootManifestHash, recovery: args[0] == "winre-sparse").GetAwaiter().GetResult();
                     return 0;
                 case ["sparse-check", var checkArtifacts]:
                     LabSparseClone.CheckFixtures(checkArtifacts);

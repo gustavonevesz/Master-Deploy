@@ -10,7 +10,7 @@ public interface ISectorDestination
     void Flush();
 }
 
-public static class SectorTransfer
+public static partial class SectorTransfer
 {
     public static void CopyAndVerify(Stream source, long capacity, int sectorSize, string expectedSha256,
         ISectorDestination destination, Action recordIntent, CancellationToken cancellationToken,

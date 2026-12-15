@@ -1,16 +1,15 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using MasterDeploy.Application;
 using Microsoft.Win32.SafeHandles;
 using static MasterDeploy.StorageLab.LabSparseFiles;
 
 namespace MasterDeploy.StorageLab;
 
-internal sealed record SealedCloneBlock(long Offset, int Bytes, string Sha256);
-internal sealed record SparseCloneSeal(int Version, long Bytes, string RawSha256, SealedCloneBlock[] Blocks);
 internal static class LabSparseClone
 {
-    private const int BlockSize = 4 << 20;
+    private const int BlockSize = SectorTransfer.SparseBlockBytes;
     private const int MaxManifest = 32 << 20;
 
     internal static void Seal(string raw, string expectedHash, string output)
@@ -34,29 +33,31 @@ internal static class LabSparseClone
     internal static void Clone(string raw, string manifest, string manifestHash, string artifacts)
     {
         var seal = ReadSeal(manifest, manifestHash);
-        using var source = OpenRaw(raw);
+        using var source = new FileStream(OpenRaw(raw), FileAccess.Read, bufferSize: 1);
         var directory = CreateRun(artifacts);
         var staging = Path.Combine(directory, "pending.raw");
         var result = Path.Combine(directory, "target.raw");
         var timer = Stopwatch.StartNew();
         try
         {
-            object readback;
-            double copySeconds;
+            SparseReadback readback;
+            double copySeconds = 0;
             using (var destination = File.OpenHandle(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             {
                 MarkSparse(destination);
                 RandomAccess.SetLength(destination, seal.Bytes);
-                Transfer(source, destination, seal, CancellationToken.None);
-                copySeconds = timer.Elapsed.TotalSeconds;
-                readback = Verify(destination, seal);
+                var adapter = new SparseFileDestination(destination, seal.Bytes,
+                    () => copySeconds = timer.Elapsed.TotalSeconds);
+                readback = SectorTransfer.CopySparseAndVerify(source, seal, seal.Bytes, 512, adapter,
+                    () => { }, CancellationToken.None);
             }
             File.Move(staging, result);
             File.WriteAllText(Path.Combine(directory, "smart-clone.json"), JsonSerializer.Serialize(new
             {
                 Seal = seal.RawSha256, seal.Bytes, DataBytes = seal.Blocks.Sum(x => (long)x.Bytes),
                 ManifestSha256 = manifestHash, CopyAndFlushSeconds = copySeconds,
-                VerifySeconds = timer.Elapsed.TotalSeconds - copySeconds, Proof = readback, Result = result
+                VerifySeconds = timer.Elapsed.TotalSeconds - copySeconds,
+                Proof = new { readback.DataBlocks, readback.AllocatedZeroBytesRead, SparseProof = true }, Result = result
             }, new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine(directory);
         }
@@ -69,7 +70,8 @@ internal static class LabSparseClone
         _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(seal.Bytes);
         if (RandomAccess.GetLength(image) != seal.Bytes)
             throw new InvalidDataException("A capacidade da cópia virtual diverge.");
-        Verify(image, seal);
+        var destination = new SparseFileDestination(image, seal.Bytes);
+        SectorTransfer.VerifySparse(destination, seal, 512, CancellationToken.None);
     }
 
     private static SparseCloneSeal Generate(SafeFileHandle source, string expectedHash)
@@ -113,75 +115,75 @@ internal static class LabSparseClone
             throw new InvalidDataException("O SHA-256 do manifesto diverge do valor aprovado.");
         file.Position = 0;
         var seal = JsonSerializer.Deserialize<SparseCloneSeal>(file) ?? throw new InvalidDataException("Manifesto vazio.");
-        if (seal.Version != 1 || seal.Bytes <= 0 || seal.Bytes % 512 != 0 ||
-            !IsHash(seal.RawSha256) || seal.Blocks is null ||
-            seal.Blocks.Any(x => x is null || x.Bytes > BlockSize || !IsHash(x.Sha256)))
-            throw new InvalidDataException("Formato do manifesto inválido.");
-        _ = Holes(seal);
+        SectorTransfer.ValidateSparseSeal(seal, 512);
         return seal;
     }
 
-    private static ImageRange[] Holes(SparseCloneSeal seal) =>
-        Complement(seal.Blocks.Select(x => new ImageRange(x.Offset, x.Bytes)).ToArray(), seal.Bytes);
-
-    private static void Transfer(SafeFileHandle source, SafeFileHandle target, SparseCloneSeal seal,
-        CancellationToken token, Action? afterWrite = null)
+    private sealed class SparseFileDestination(SafeFileHandle file, long capacity, Action? flushed = null,
+        Action? written = null) : ISparseSectorDestination
     {
-        if (RandomAccess.GetLength(source) != seal.Bytes || RandomAccess.GetLength(target) != seal.Bytes)
-            throw new InvalidDataException("A imagem precisa ter sido adaptada para a capacidade do alvo.");
-        var data = new byte[BlockSize];
-        var holes = Holes(seal);
-        foreach (var block in seal.Blocks)
-        {
-            token.ThrowIfCancellationRequested();
-            var buffer = data.AsSpan(0, block.Bytes);
-            ReadExact(source, buffer, block.Offset);
-            CheckBlock(block, buffer);
-            RandomAccess.Write(target, buffer, block.Offset);
-            afterWrite?.Invoke();
-        }
-        foreach (var hole in holes)
-        {
-            token.ThrowIfCancellationRequested();
-            ZeroRange(target, hole);
-        }
-        token.ThrowIfCancellationRequested();
-        RandomAccess.FlushToDisk(target);
-    }
+        private readonly byte[] buffer = new byte[BlockSize];
+        private ImageRange[]? allocation;
 
-    private static object Verify(SafeFileHandle target, SparseCloneSeal seal)
-    {
-        var actual = ReadAllocated(target, seal.Bytes);
-        _ = Complement(actual, seal.Bytes);
-        var data = new byte[BlockSize];
-        foreach (var block in seal.Blocks)
+        public void Revalidate()
         {
-            var buffer = data.AsSpan(0, block.Bytes);
-            ReadExact(target, buffer, block.Offset);
-            CheckBlock(block, buffer);
+            if (file.IsClosed || RandomAccess.GetLength(file) != capacity)
+                throw new IOException("O arquivo virtual mudou durante a sessão.");
         }
-        long readZero = 0;
-        int index = 0;
-        foreach (var hole in Holes(seal))
+
+        public void Write(long offset, ReadOnlySpan<byte> data)
         {
-            long end = hole.Start + hole.Length;
-            while (index < actual.Length && actual[index].Start + actual[index].Length <= hole.Start)
-                index++;
-            for (int i = index; i < actual.Length && actual[i].Start < end; i++)
+            allocation = null;
+            RandomAccess.Write(file, data, offset);
+            written?.Invoke();
+        }
+
+        public int Read(long offset, Span<byte> data) => RandomAccess.Read(file, data, offset);
+
+        public void Flush()
+        {
+            RandomAccess.FlushToDisk(file);
+            allocation = null;
+            flushed?.Invoke();
+        }
+
+        public void ClearZeroRange(ZeroSectorRange range)
+        {
+            allocation = null;
+            ZeroRange(file, new(range.Offset, range.Bytes));
+        }
+
+        public long VerifyZeroRange(ZeroSectorRange range, CancellationToken token)
+        {
+            allocation ??= ReadAllocated(file, capacity);
+            long end = range.Offset + range.Bytes;
+            long read = 0;
+            int first = 0, limit = allocation.Length;
+            while (first < limit)
             {
-                long stop = Math.Min(end, actual[i].Start + actual[i].Length);
-                for (long offset = Math.Max(hole.Start, actual[i].Start); offset < stop;)
+                int middle = first + (limit - first) / 2;
+                if (allocation[middle].Start + allocation[middle].Length <= range.Offset)
+                    first = middle + 1;
+                else
+                    limit = middle;
+            }
+            for (int index = first; index < allocation.Length && allocation[index].Start < end; index++)
+            {
+                var extent = allocation[index];
+                long stop = Math.Min(end, extent.Start + extent.Length);
+                for (long offset = Math.Max(range.Offset, extent.Start); offset < stop;)
                 {
-                    var block = data.AsSpan(0, (int)Math.Min(BlockSize, stop - offset));
-                    ReadExact(target, block, offset);
-                    if (block.ContainsAnyExcept((byte)0))
+                    token.ThrowIfCancellationRequested();
+                    var data = buffer.AsSpan(0, (int)Math.Min(buffer.Length, stop - offset));
+                    ReadExact(file, data, offset);
+                    if (data.ContainsAnyExcept((byte)0))
                         throw new InvalidDataException($"Dados antigos na região de zero em {offset}.");
-                    offset += block.Length;
-                    readZero += block.Length;
+                    offset += data.Length;
+                    read += data.Length;
                 }
             }
+            return read;
         }
-        return new { DataBlocks = seal.Blocks.Length, AllocatedZeroBytesRead = readZero, SparseProof = true };
     }
 
     internal static void CheckFixtures(string artifacts)
@@ -202,7 +204,7 @@ internal static class LabSparseClone
             RandomAccess.Write(source, first, 0);
             RandomAccess.Write(source, tail, size - 1);
             RandomAccess.FlushToDisk(source);
-            using var image = File.Open(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var image = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 1);
             var expected = Convert.ToHexString(SHA256.HashData(image));
             var seal = Generate(source, expected);
             var manifest = Path.Combine(run, "fixture-seal.json");
@@ -214,22 +216,24 @@ internal static class LabSparseClone
             Expect<InvalidDataException>(() => ReadSeal(manifest, manifestHash), "manifesto alterado");
 
             RandomAccess.Write(target, dirty, oldData);
-            Transfer(source, target, seal, CancellationToken.None);
-            Verify(target, seal);
+            _ = SectorTransfer.CopySparseAndVerify(image, seal, size, 512, new SparseFileDestination(target, size),
+                () => { }, CancellationToken.None);
             using var verified = File.Open(dst, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (expected != Convert.ToHexString(SHA256.HashData(verified)))
                 throw new IOException("O controle integral do destino reutilizado falhou.");
 
             RandomAccess.Write(target, dirty, oldData);
             RandomAccess.FlushToDisk(target);
-            Expect<InvalidDataException>(() => Verify(target, seal), "resíduo no alvo");
+            Expect<InvalidDataException>(() => SectorTransfer.VerifySparse(new SparseFileDestination(target, size), seal, 512, CancellationToken.None), "resíduo no alvo");
             RandomAccess.Write(source, dirty, size - 1);
             RandomAccess.FlushToDisk(source);
-            Expect<InvalidDataException>(() => Transfer(source, target, seal, CancellationToken.None), "corrupção na origem");
+            Expect<InvalidDataException>(() => SectorTransfer.CopySparseAndVerify(image, seal, size, 512,
+                new SparseFileDestination(target, size), () => { }, CancellationToken.None), "corrupção na origem");
             RandomAccess.Write(source, tail, size - 1);
             using var cancel = new CancellationTokenSource();
             RandomAccess.Write(target, dirty, size - 1);
-            Expect<OperationCanceledException>(() => Transfer(source, target, seal, cancel.Token, cancel.Cancel), "cancelamento entre blocos");
+            Expect<OperationCanceledException>(() => SectorTransfer.CopySparseAndVerify(image, seal, size, 512,
+                new SparseFileDestination(target, size, written: cancel.Cancel), () => { }, cancel.Token), "cancelamento entre blocos");
             Span<byte> observed = stackalloc byte[1];
             ReadExact(target, observed, size - 1);
             if (observed[0] != dirty[0])
@@ -249,12 +253,6 @@ internal static class LabSparseClone
         try { action(); }
         catch (T) { return; }
         throw new InvalidOperationException($"O ensaio {scenario} esperava {typeof(T).Name}.");
-    }
-
-    private static void CheckBlock(SealedCloneBlock block, ReadOnlySpan<byte> data)
-    {
-        if (Convert.ToHexString(SHA256.HashData(data)) != block.Sha256)
-            throw new InvalidDataException($"Bloco divergente no offset {block.Offset}.");
     }
 
     private static void AppendZeros(IncrementalHash hash, byte[] zeros, long length)

@@ -6,13 +6,14 @@ namespace MasterDeploy.Windows;
 internal sealed class PhysicalIdentityContinuity : IDisposable
 {
     private readonly CancellationTokenSource disconnected = new();
-    private int lost;
+    private string? loss;
 
     internal CancellationToken Token => disconnected.Token;
+    internal string? LossReason => Volatile.Read(ref loss);
 
-    internal void Invalidate()
+    internal void Invalidate(string reason = "Sessão encerrada")
     {
-        if (Interlocked.Exchange(ref lost, 1) == 0)
+        if (Interlocked.CompareExchange(ref loss, reason, null) is null)
             disconnected.Cancel();
     }
 
@@ -20,14 +21,14 @@ internal sealed class PhysicalIdentityContinuity : IDisposable
 
     internal void Demand()
     {
-        if (Volatile.Read(ref lost) != 0)
-            throw new IOException("A sessão perdeu o SSD original. Reconecte e inicie uma nova autorização.");
+        if (LossReason is { } reason)
+            throw new IOException($"A sessão perdeu o SSD original. Motivo registrado: {reason}. Inicie uma nova autorização.");
     }
 
     internal void Match(PhysicalMediaIdentity expected, PhysicalMediaIdentity? current)
     {
         if (expected != current)
-            Invalidate();
+            Invalidate("A consulta no handle deixou de confirmar a identidade nativa");
         Demand();
     }
 }
@@ -58,7 +59,7 @@ internal sealed class DiskRemovalMonitor : IDisposable
     {
         if (action is >= 2 and <= 5) // QueryRemove, QueryRemoveFailed, RemovePending, RemoveComplete.
         {
-            continuity.Invalidate();
+            continuity.Invalidate($"Notificação de remoção do Windows ({action})");
             handle.Dispose();
         }
         return 0;

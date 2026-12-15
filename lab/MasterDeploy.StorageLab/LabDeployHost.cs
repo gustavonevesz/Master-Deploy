@@ -42,13 +42,13 @@ internal static partial class LabHost
         await CaptureBootAsync(emulator, target, "qcow2", run, mode, useWhpx);
     }
 
-    internal static async Task BootSparseAsync(string emulator, string run, string manifest, string manifestHash)
+    internal static async Task BootSparseAsync(string emulator, string run, string manifest, string manifestHash, bool recovery = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         var target = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "target.raw"), ".raw");
         using var image = OpenSequentialRead(target);
         LabSparseClone.VerifyBootClone(image.SafeFileHandle, manifest, manifestHash);
-        await CaptureBootAsync(emulator, target, "raw", run, "smart", useWhpx: true);
+        await CaptureBootAsync(emulator, target, "raw", run, recovery ? "winre" : "smart", useWhpx: true);
     }
 
     private static async Task CaptureBootAsync(string emulator, string target, string format, string run, string? mode, bool useWhpx)
@@ -79,11 +79,14 @@ internal static partial class LabHost
         try
         {
             await monitor.ConnectAsync();
-            var frames = useWhpx ? 30 : mode == "smoke" ? 45 : 90;
+            var frames = mode == "winre" ? 90 : useWhpx ? 30 : mode == "smoke" ? 45 : 90;
+            var recoveryStep = 0;
             for (var frame = 1; frame <= frames; frame++)
             {
                 await Task.Delay(TimeSpan.FromSeconds(20));
                 await monitor.ExecuteAsync("screendump", new { filename = $"boot-{frame:D2}.ppm" });
+                if (mode == "winre")
+                    recoveryStep = await RunRecoveryStepAsync(monitor, evidence.FullName, recoveryStep);
                 if (File.Exists(Path.Combine(evidence.FullName, "stop")))
                     break;
             }
@@ -109,6 +112,47 @@ internal static partial class LabHost
             }
             await File.WriteAllTextAsync(Path.Combine(evidence.FullName, "qemu-stderr.log"), await stderr);
         }
+    }
+
+    private static async Task<int> RunRecoveryStepAsync(Qmp monitor, string directory, int step)
+    {
+        string[] markers = ["open-console", "recovery-info", "recovery-next-boot", "reboot-guest"];
+        if (step == 2 && File.Exists(Path.Combine(directory, "enable-recovery")))
+        {
+            File.Move(Path.Combine(directory, "enable-recovery"), Path.Combine(directory, "enable-recovery-sent"));
+            await SendGuestCommandAsync(monitor, "reagentc /enable");
+            Console.WriteLine("WinRE: enable-recovery");
+            return step;
+        }
+        if (step >= markers.Length || !File.Exists(Path.Combine(directory, markers[step])))
+            return step;
+
+        if (step == 0)
+            await SendGuestKeysAsync(monitor, "shift", "f10");
+        else
+        {
+            string[] commands = ["reagentc /info", "reagentc /boottore", "shutdown /r /t 0"];
+            await SendGuestCommandAsync(monitor, commands[step - 1]);
+        }
+        Console.WriteLine($"WinRE: {markers[step]}");
+        return step + 1;
+    }
+
+    private static async Task SendGuestCommandAsync(Qmp monitor, string command)
+    {
+        foreach (char character in command)
+            await SendGuestKeysAsync(monitor, character switch { ' ' => "spc", '/' => "kp_divide", _ => character.ToString() });
+        await SendGuestKeysAsync(monitor, "ret");
+    }
+
+    private static async Task SendGuestKeysAsync(Qmp monitor, params string[] keys)
+    {
+        await monitor.ExecuteAsync("send-key", new Dictionary<string, object>
+        {
+            ["keys"] = keys.Select(key => new { type = "qcode", data = key }),
+            ["hold-time"] = 45
+        });
+        await Task.Delay(90);
     }
 
     private static string VerifyBootImage(FileStream image, long capacity)

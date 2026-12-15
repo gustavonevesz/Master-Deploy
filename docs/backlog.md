@@ -13,4 +13,13 @@
 | 8 · Interface | Tela única de preparação, opções avançadas e relatório consolidado | Configurações, acessibilidade e validação com técnicos |
 | 9 · Homologação | Matriz inicial, roteiro de publicação e laboratório QEMU para gravação de marcador em discos descartáveis | Revisão, desempenho, cobertura completa, teste em laboratório autorizado e distribuição assinada |
 
+## Roadmap de implantação
+
+1. 0.1.16 · Consolidar o diagnóstico da invalidação e os benchmarks. Validar o motor inteligente em VM, incluindo boot Legacy e recuperação. Preservar o modo integral. A escrita física Legacy/MBR exige homologação e autorização próprias.
+2. UEFI/GPT · Validar como etapa separada depois do aceite de Legacy.
+3. Provisionamento · Oferecer Windows Clean e Master Health Corporate. O corporativo terá modos Estoque, com imagem generalizada, e Personalizado, com dados individuais fornecidos antecipadamente quando disponíveis. Ambos compartilham o motor. A identidade visual prevê fundo verde naval e logotipo branco Master Health.
+4. Master Deploy Setup · No destino, configurar patrimônio, nome, setor, IPv4/máscara/gateway/DNS, contas locais, Thunderbird, Nextcloud e os demais itens da especificação corporativa. O fluxo é idempotente, retoma após reinicialização e registra o que está pendente e concluído.
+5. Sentinela · Última etapa corporativa. O pacote pode estar na imagem offline sem identidade ou credenciais clonadas. O registro ocorre após configurar identidade e rede, por contrato técnico versionado em conjunto com o Sentinela. Prever reassociação autenticada que conserve o histórico e evite duplicidades. Os detalhes de transporte e autenticação pertencem à definição conjunta.
+6. Homologação corporativa final · Validar perfis, retomada, auditoria e ciclo de vida em ambiente autorizado.
+
 O marco físico exige aprovação dos controles de armazenamento e evidência de que números e letras reutilizados não redirecionam comandos. Layouts simulados são insumos para homologação. O marco de produção requer o aceite humano documentado dos fluxos reais.

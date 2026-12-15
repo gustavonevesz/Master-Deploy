@@ -8,6 +8,13 @@
 - Informe erros, resultados observados, limitações e fase efetivamente validada. Identifique toda execução sintética como simulação.
 - Use migrações versionadas para SQLite, com integridade transacional e compatibilidade com históricos anteriores.
 
+## Engenharia e validação
+
+- Preserve os módulos e contratos de Clean Architecture. Aplique SOLID, DRY e KISS de forma pragmática. Reutilize componentes e corrija a causa das falhas.
+- Aprofunde a análise de integridade, segurança, concorrência e algoritmos críticos. Nas demais tarefas, use esforço proporcional e leia primeiro os arquivos responsáveis.
+- Retome processos e evidências existentes. Automatize passos determinísticos, acompanhe operações longas por marcos, limite a saída dos comandos e pesquise externamente quando necessário.
+- Use testes focados durante o desenvolvimento e regressão completa antes da entrega ou após alterações críticas. Registre decisões, estado, roadmap e benchmarks nos documentos existentes, com evidência e limites explícitos.
+
 ## Segurança
 
 - Nenhum adaptador pode apagar, formatar ou alterar discos internos. Rejeite identidade incompleta, evidência contraditória, condições incertas e autorizações vencidas.

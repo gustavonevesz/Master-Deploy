@@ -10,6 +10,21 @@ internal static class Program
         {
             switch (args)
             {
+                case ["sparse-seal", var raw, var rawHash, var manifest]:
+                    LabSparseClone.Seal(raw, rawHash, manifest);
+                    return 0;
+                case ["sparse-clone", var rawSource, var manifestFile, var manifestHash, var cloneArtifacts]:
+                    LabSparseClone.Clone(rawSource, manifestFile, manifestHash, cloneArtifacts);
+                    return 0;
+                case ["boot-sparse", var bootQemu, var bootRun, var bootManifest, var bootManifestHash]:
+                    LabHost.BootSparseAsync(bootQemu, bootRun, bootManifest, bootManifestHash).GetAwaiter().GetResult();
+                    return 0;
+                case ["sparse-check", var checkArtifacts]:
+                    LabSparseClone.CheckFixtures(checkArtifacts);
+                    return 0;
+                case ["bench-sparse", var benchmarkArtifacts]:
+                    Console.WriteLine(LabSparseBenchmark.RunAsync(benchmarkArtifacts).GetAwaiter().GetResult());
+                    return 0;
                 case ["run", var qemu, var windowsIso, var artifacts]:
                     LabHost.RunAsync(qemu, windowsIso, artifacts).GetAwaiter().GetResult();
                     return 0;

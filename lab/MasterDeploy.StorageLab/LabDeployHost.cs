@@ -39,8 +39,22 @@ internal static partial class LabHost
                 disk.GetProperty("AfterSha256").GetString() == imageHash))
             throw new InvalidOperationException("O SHA-256 do disco virtual diverge do relatório do ensaio.");
 
+        await CaptureBootAsync(emulator, target, "qcow2", run, mode, useWhpx);
+    }
+
+    internal static async Task BootSparseAsync(string emulator, string run, string manifest, string manifestHash)
+    {
+        emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
+        var target = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "target.raw"), ".raw");
+        using var image = OpenSequentialRead(target);
+        LabSparseClone.VerifyBootClone(image.SafeFileHandle, manifest, manifestHash);
+        await CaptureBootAsync(emulator, target, "raw", run, "smart", useWhpx: true);
+    }
+
+    private static async Task CaptureBootAsync(string emulator, string target, string format, string run, string? mode, bool useWhpx)
+    {
         var accelerator = useWhpx ? "whpx" : "tcg,thread=multi";
-        var evidence = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(reportPath)!,
+        var evidence = Directory.CreateDirectory(Path.Combine(Path.GetFullPath(run),
             $"boot-{(useWhpx ? "whpx-" : "")}{Guid.NewGuid():N}"));
         var start = new ProcessStartInfo(emulator)
         {
@@ -52,7 +66,7 @@ internal static partial class LabHost
             "-name", "Master Deploy Boot Lab", "-machine", "pc", "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
             "-nic", "none", "-nodefaults", "-display", "none", "-device", "VGA", "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-snapshot",
-            "-drive", $"if=none,format=qcow2,id=boot,file={target.Replace(",", ",,")}",
+            "-drive", $"if=none,format={format},id=boot,file={target.Replace(",", ",,")}",
             "-device", "ide-hd,bus=ide.0,unit=0,drive=boot,bootindex=0"
         ];
         foreach (var argument in arguments)

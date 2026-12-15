@@ -14,6 +14,7 @@ O caminho **Criar SSD** usa o executor protegido para o perfil Windows 10 Pro x6
 
 - O teste físico anterior na mesma ponte reconheceu o KingFast e o Kingston por séries ATA diferentes, embora os identificadores SCSI coincidissem. O KingFast recuperou a identidade ATA após a reconexão. [Investigação da 0.1.14](physical-identity-0.1.14.md)
 - O teste de bancada desta entrega reconheceu dois WALRAM por SAT, ambos com a série SCSI terminada em `9457`. As séries ATA terminaram em `1904` e `0843`. Os dispositivos verificados têm capacidades diferentes, com 128.035.676.160 e 120.034.123.776 bytes. O caso de discos com mesmo modelo e capacidade, descritores SCSI iguais e séries ATA distintas foi validado com dispositivos sintéticos na suíte.
+- A segunda troca física comparou dois WALRAM de exatos 60.022.480.896 bytes e setores 512/512 na mesma ponte e porta. Série SCSI, VPD `0x83` e `UniqueId` permaneceram iguais. O SAT distinguiu as séries ATA pelos finais `0943` e `7565`. Os descritores nativos informaram `WALRAM 60G` e `WALRAM 60GB`, com firmwares diferentes. O ensaio físico confirma a colisão com capacidade idêntica. A cobertura de modelo ATA idêntico permanece automatizada.
 - O RAW Legacy existente de 120.034.123.776 bytes permanece com o selo SHA-256 anteriormente verificado `98A4D577716093D448B32DA33A89BEE25CE8AA74ED7FC6B180D1A1990EE7F518`. O DISM, a adaptação e a exportação não foram executados nesta entrega.
 
 ## Primeira gravação real

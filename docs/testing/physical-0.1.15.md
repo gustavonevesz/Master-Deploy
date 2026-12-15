@@ -25,6 +25,14 @@ O caminho **Criar SSD** usa o executor protegido para o perfil Windows 10 Pro x6
 - A prova de remoção foi feita com uma sonda separada de leitura, usando a mesma API de notificação por handle empregada pelo auxiliar. O pedido de remoção (`2`) e a remoção pendente (`4`) fecharam e invalidaram o handle original. O inventário voltou a detectar o KingFast no disco 1 às 09h40min22s. A sessão conservou o handle fechado, devolveu a indicação de sessão inválida e registrou uma única abertura durante todo o ensaio.
 - O fluxo destrutivo não foi autorizado. O teste da sessão pendente na interface terminou antes da abertura do auxiliar de transferência. O ensaio da sonda não substitui a futura qualificação integrada de interrupção durante uma escrita real. O RAW e seu selo foram reutilizados e preservados.
 
+## Primeira gravação controlada em 15 de dezembro de 2026
+
+A estação reservada tinha o disco de sistema protegido e o KingFast USB autorizado, série ATA final `0012`, 120.034.123.776 bytes, setores 512/512, alinhamento 0. O aplicativo instalado (`536d5c1`) confirmou o selo do RAW existente antes de gravar. Duas pré-verificações iniciais excederam o limite de armazenamento do aplicativo. Após reabrir a interface, a nova pré-verificação passou em 127,57 s. A preparação da sessão até a primeira escrita levou 657,46 s.
+
+A escrita iniciou às 11h53min42s e foi interrompida às 12h26min36s, horário de São Paulo. O diário reconheceu 72.311.898.112 bytes no destino em 1.974,66 s, média de 36,62 MB/s. O pico amostrado no contador físico do Windows foi 96,51 MB/s. As confirmações das chamadas de escrita não atestam persistência após interrupção. O flush final não ocorreu e nenhuma verificação de setores foi concluída. O aplicativo não gerou o recibo exigido pela releitura independente.
+
+O Windows registrou o evento 129 do `UASPStor` com reset de `\Device\RaidPort42` no mesmo segundo em que o executor perdeu a continuidade do SSD original. O KingFast apareceu online após a interrupção e o aplicativo não reabriu a sessão. O evento identifica o reset do caminho de armazenamento. A causa do reset não foi isolada. O disco interno permaneceu fora da operação. Nenhuma nova escrita foi tentada e a imagem RAW existente foi preservada. O SSD resultante é parcial e não foi liberado para teste de inicialização. [Evento 129 do Windows](https://learn.microsoft.com/pt-br/troubleshoot/windows-server/backup-and-storage/troubleshoot-data-corruption-and-disk-errors)
+
 ## Primeira gravação real
 
 1. Instalar a versão candidata em Arquivos de Programas na bancada. Manter somente a estação, a mídia de origem ou armazenamento protegido e o SSD descartável. Reconhecer o KingFast pela série ATA apresentada pelo auxiliar, não pelo número observado. Conferir capacidade exata, setores e o RAW indicado acima. Revalidar em leitura antes da rodada de gravação.

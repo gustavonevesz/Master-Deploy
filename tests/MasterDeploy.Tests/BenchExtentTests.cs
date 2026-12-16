@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.IO;
 using MasterDeploy.Application;
 using MasterDeploy.Domain;
@@ -85,6 +85,47 @@ public sealed class BenchExtentTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScopedIntelligentTrialCleansOnlyTheResidueAndRecordsAPartialFailure(bool interrupt)
+    {
+        WithDisk(disk =>
+        {
+            var area = new BenchExtent(16L << 20);
+            var prior = area.HashWindows(disk, CancellationToken.None);
+            string journalPath = Path.Combine(Path.GetTempPath(), $"masterdeploy-test-{Guid.NewGuid():N}.jsonl");
+            try
+            {
+                using (var journal = new PhysicalTransferJournal(journalPath, Guid.NewGuid()))
+                {
+                    disk.FailAtWrite = interrupt ? 2 : 0;
+                    if (interrupt)
+                        Assert.Throws<IOException>(() => area.RunIntelligentTrial(disk, journal, () => { }, CancellationToken.None));
+                    else
+                        area.RunIntelligentTrial(disk, journal, () => { }, CancellationToken.None);
+                }
+                var events = File.ReadLines(journalPath)
+                    .Select(line => System.Text.Json.JsonSerializer.Deserialize<PhysicalTransferEntry>(line)!).ToArray();
+                var writes = events.Where(entry => entry.Stage.StartsWith("Janela de", StringComparison.Ordinal)).ToArray();
+                Assert.Equal(2, writes.Length);
+                Assert.All(writes, entry =>
+                {
+                    Assert.Equal(area.Offset + BenchExtent.Window, entry.PossibleWriteStart);
+                    Assert.Equal(area.Offset + 2 * BenchExtent.Window, entry.PossibleWriteEnd);
+                });
+                Assert.Equal(2, disk.Writes);
+                Assert.Equal(interrupt ? 1 : 2, disk.Flushes);
+                Assert.Equal(interrupt ? 0 : BenchExtent.Window, events[^1].AcknowledgedBytes);
+                var after = area.HashWindows(disk, CancellationToken.None);
+                Assert.Equal(prior[0], after[0]);
+                Assert.Equal(prior[2..], after[2..]);
+                Assert.Equal(!interrupt, prior[1] == after[1]);
+            }
+            finally { File.Delete(journalPath); }
+        });
+    }
+
     private static void WithDisk(Action<FileDisk> run)
     {
         var path = Path.GetTempFileName();
@@ -101,12 +142,16 @@ public sealed class BenchExtentTests
     {
         internal bool FailWrite { get; set; }
         internal bool FailFlush { get; set; }
+        internal int FailAtWrite { get; set; }
+        internal int Writes { get; private set; }
+        internal int Flushes { get; private set; }
 
         public void Revalidate() => Assert.True(stream.CanRead);
         public int Read(long offset, Span<byte> data) => RandomAccess.Read(stream.SafeFileHandle, data, offset);
         public void Write(long offset, ReadOnlySpan<byte> data)
         {
-            if (FailWrite)
+            Writes++;
+            if (FailWrite || Writes == FailAtWrite)
             {
                 RandomAccess.Write(stream.SafeFileHandle, data[..(data.Length / 2)], offset);
                 throw new IOException("Falha de escrita simulada.");
@@ -116,6 +161,7 @@ public sealed class BenchExtentTests
 
         public void Flush()
         {
+            Flushes++;
             if (FailFlush)
                 throw new IOException("Falha de flush simulada.");
             RandomAccess.FlushToDisk(stream.SafeFileHandle);

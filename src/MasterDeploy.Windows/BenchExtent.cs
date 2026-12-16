@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using MasterDeploy.Application;
 using MasterDeploy.Domain;
@@ -68,6 +68,74 @@ internal sealed record BenchExtent(long Offset)
         updated.AsSpan(478, 16).Clear();
         return (new(start), updated);
     }
+
+    internal void DemandFree(DiskSnapshot disk, ReadOnlySpan<byte> mbr, string? expectedMbr)
+    {
+        if (expectedMbr is not { Length: 64 } || !expectedMbr.All(Uri.IsHexDigit) ||
+            mbr.Length != Sector || !Digest(mbr).Equals(expectedMbr, StringComparison.OrdinalIgnoreCase) ||
+            disk.Style != "MBR" || disk.Partitions.Count != 2 || Offset < Window || Offset % Window != 0 ||
+            Offset > disk.Size || Length > disk.Size - Offset ||
+            disk.Partitions.Any(p => p.Offset < 0 || p.Size <= 0 || p.Offset > Offset || p.Size > Offset - p.Offset))
+            throw new InvalidDataException("O MBR ou a extensão livre diverge do plano verificado.");
+    }
+
+    internal void RunIntelligentTrial(ISectorDestination disk, PhysicalTransferJournal journal,
+        Action demandIdentity, CancellationToken token)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var area = new BoundedSectorDestination(disk, Offset, Length, Sector);
+        var residue = new ZeroSectorRange(Offset + Window, Window);
+        var clean = new ZeroSectorRange(Offset + 2L * Window, Window);
+        var marker = new byte[Window];
+        var zeroHash = Digest(marker);
+        marker.AsSpan().Fill(0xa5);
+        var markerHash = Digest(marker);
+        var baseline = HashWindows(disk, token);
+        if (baseline.Any(hash => hash != zeroHash))
+            throw new InvalidDataException("As quatro janelas precisam corresponder à linha de base verificada.");
+        journal.Record("Linha de base do ensaio", detail: System.Text.Json.JsonSerializer.Serialize(new
+        {
+            StartLba = Offset / Sector, EndLbaExclusive = (Offset + Length) / Sector, baseline, markerHash
+        }));
+        var transfer = new JournaledSectorTransfer(area, journal, demandIdentity, Offset + Length, token, residue);
+        try
+        {
+            transfer.Record("Plantando resíduo conhecido");
+            transfer.Write(residue.Offset, marker);
+            transfer.Flush();
+            var planted = HashWindows(disk, token);
+            if (planted[1] != markerHash || planted[0] != zeroHash || planted[2] != zeroHash || planted[3] != zeroHash)
+                throw new IOException("O plantio divergiu da faixa autorizada.");
+            transfer.Record("Resíduo verificado após flush", markerHash);
+
+            transfer = new JournaledSectorTransfer(area, journal, demandIdentity, Offset + Length, token, residue);
+            transfer.Record("Iniciando ensaio de limpeza inteligente");
+            transfer.ClearZeroRange(residue, token);
+            var dirtyWritten = transfer.AcknowledgedBytes;
+            transfer.ClearZeroRange(clean, token);
+            if (dirtyWritten != Window || transfer.AcknowledgedBytes != dirtyWritten)
+                throw new IOException("A quantidade gravada divergiu do ensaio de limpeza seletiva.");
+            transfer.Flush();
+            transfer.VerifyZeroRange(residue, token);
+            transfer.VerifyZeroRange(clean, token);
+            var after = HashWindows(disk, token);
+            if (!after.SequenceEqual(baseline))
+                throw new IOException("As quatro janelas divergiram após a limpeza.");
+            demandIdentity();
+            transfer.ConfirmRead(Length);
+            transfer.Record("Ensaio verificado pelo mesmo handle", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                WindowsSha256 = after, ElapsedSeconds = timer.Elapsed.TotalSeconds
+            }));
+        }
+        catch (Exception error)
+        {
+            transfer.Record("Falha no ensaio e sessão encerrada", error.Message);
+            throw;
+        }
+    }
+
+    private static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
     internal string[] HashWindows(ISectorDestination disk, CancellationToken token)
     {

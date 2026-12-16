@@ -1,4 +1,4 @@
-﻿#if BENCH_QUALIFICATION
+#if BENCH_QUALIFICATION
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
@@ -8,7 +8,8 @@ namespace MasterDeploy.Executor;
 
 internal static class BenchPreparation
 {
-    internal static async Task<int> RunAsync(string serialHash, string suffix, string firmware, long bytes)
+    internal static async Task<int> RunAsync(string serialHash, string suffix, string firmware, long bytes,
+        long? trialLba = null, string? expectedMbr = null)
     {
         try
         {
@@ -49,6 +50,26 @@ internal static class BenchPreparation
                 byte[] mbr = new byte[BenchExtent.Sector];
                 if (disk.Read(0, mbr) != mbr.Length)
                     throw new IOException("MBR incompleto.");
+                if (trialLba is { } lba)
+                {
+                    var trial = new BenchExtent(checked(lba * BenchExtent.Sector));
+                    trial.DemandFree(target, mbr, expectedMbr);
+                    disk.LockVolumes(check.Volumes);
+                    if (disk.Read(0, mbr) != mbr.Length)
+                        throw new IOException("MBR incompleto após bloquear os volumes.");
+                    trial.DemandFree(target, mbr, expectedMbr);
+                    disk.Consume();
+                    disk.DemandBenchAta(serialHash, suffix, firmware);
+                    using (var proof = new FileStream(Path.Combine(root, "trial-consumed"), FileMode.CreateNew,
+                        FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+                    {
+                        proof.Write(id.ToByteArray());
+                        proof.Flush(flushToDisk: true);
+                    }
+                    trial.RunIntelligentTrial(disk, journal, () => disk.DemandBenchAta(serialHash, suffix, firmware), token);
+                    Console.WriteLine("Limpeza seletiva e releitura das quatro janelas concluídas.");
+                    return 0;
+                }
                 var (area, nextMbr) = BenchExtent.Plan(mbr, target);
                 journal.Record("Identidade e layout confirmados", detail: JsonSerializer.Serialize(new
                 {

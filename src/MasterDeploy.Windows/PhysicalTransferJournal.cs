@@ -86,7 +86,7 @@ internal sealed class PhysicalTransferJournal(string path, Guid operation) : IDi
 }
 
 internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalTransferJournal journal,
-    PhysicalWritePermit permit, long capacity, CancellationToken sessionToken = default) : ISparseSectorDestination
+    Action demandIdentity, long capacity, CancellationToken sessionToken, ZeroSectorRange? writeBounds) : ISparseSectorDestination
 {
     private const long JournalWindow = 64L << 20;
     private long windowEnd, attemptedEnd, accepted, verified;
@@ -94,6 +94,11 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     private bool windowClearsZeros;
     private bool flushed;
 
+    internal JournaledSectorTransfer(ISectorDestination disk, PhysicalTransferJournal journal, PhysicalWritePermit permit,
+        long capacity, CancellationToken sessionToken = default)
+        : this(disk, journal, permit.DemandLiveIdentity, capacity, sessionToken, null) { }
+
+    internal long AcknowledgedBytes => accepted;
     internal void ConfirmRead(long bytes) => verified = bytes;
 
     internal void CopyAndVerify(Stream source, int sectorSize, string rawSha256, SparseCloneSeal? manifest,
@@ -115,7 +120,7 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
 
     public void Revalidate()
     {
-        permit.DemandLiveIdentity();
+        demandIdentity();
         disk.Revalidate();
     }
 
@@ -124,11 +129,12 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     private void WriteRange(long offset, ReadOnlySpan<byte> bytes, bool clearsZeros)
     {
         long end = checked(offset + bytes.Length);
-        if (offset < 0 || bytes.IsEmpty || end > capacity)
-            throw new InvalidDataException("A faixa de escrita excede o SSD autorizado.");
+        long allowedEnd = writeBounds is { } bounds ? checked(bounds.Offset + bounds.Bytes) : capacity;
+        if (offset < (writeBounds?.Offset ?? 0) || bytes.IsEmpty || end > allowedEnd || allowedEnd > capacity)
+            throw new InvalidDataException("A escrita excede a faixa autorizada.");
         if (offset != attemptedEnd || end > windowEnd || clearsZeros != windowClearsZeros)
         {
-            windowEnd = offset + Math.Min(capacity - offset, Math.Max(JournalWindow, bytes.Length));
+            windowEnd = offset + Math.Min(allowedEnd - offset, Math.Max(JournalWindow, bytes.Length));
             windowClearsZeros = clearsZeros;
             var stage = clearsZeros ? "Janela de limpeza de zeros reservada" : "Janela de gravação reservada";
             journal.Record(stage, accepted, windowEnd, possibleStart: offset);

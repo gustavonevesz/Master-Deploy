@@ -17,6 +17,11 @@ internal static class Program
         if (args is ["bench-prepare", var serialHash, var suffix, var firmware, var capacity] &&
             long.TryParse(capacity, NumberStyles.None, CultureInfo.InvariantCulture, out long bytes))
             return await BenchPreparation.RunAsync(serialHash, suffix, firmware, bytes);
+        if (args is ["bench-trial", var trialHash, var trialSuffix, var trialFirmware, var trialCapacity,
+                var startLba, var expectedMbr] &&
+            long.TryParse(trialCapacity, NumberStyles.None, CultureInfo.InvariantCulture, out long trialBytes) &&
+            long.TryParse(startLba, NumberStyles.None, CultureInfo.InvariantCulture, out long lba))
+            return await BenchPreparation.RunAsync(trialHash, trialSuffix, trialFirmware, trialBytes, lba, expectedMbr);
 #endif
         if (args.Length is < 2 or > 3 || !Guid.TryParseExact(args[0], "N", out var id) || id == Guid.Empty ||
             !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int parentId) ||

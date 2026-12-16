@@ -39,9 +39,10 @@ internal static class PhysicalSectorWriter
     }
 
     internal static async Task TransferAsync(PhysicalPlan plan, DiskGeometry geometry, string rawPath,
-        SectorImageSeal seal, PhysicalDisk destination, PhysicalWriteChallenge challenge, Guid approval, CancellationToken token)
+        SectorImageSeal seal, PhysicalDisk destination, PhysicalWriteChallenge challenge, Guid approval, CancellationToken token,
+        PhysicalSparseManifest? manifest = null)
     {
-        if (!challenge.Matches(plan, geometry, seal, destination.Identity, approval, DateTimeOffset.UtcNow))
+        if (!challenge.Matches(plan, geometry, seal, destination.Identity, approval, DateTimeOffset.UtcNow, manifest?.Sha256))
             DemandAuthorization();
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
@@ -49,8 +50,9 @@ internal static class PhysicalSectorWriter
         destination.Consume();
         using var alive = CancellationTokenSource.CreateLinkedTokenSource(token, destination.Disconnected);
         token = alive.Token;
-        using var permit = new PhysicalWritePermit(plan, geometry, seal, destination.DemandConnection);
-        permit.Consume(plan, geometry, seal, DateTimeOffset.UtcNow);
+        using var permit = new PhysicalWritePermit(plan, geometry, seal, destination.DemandConnection,
+            sparseManifestSha256: challenge.SparseManifestSha256);
+        permit.Consume(plan, geometry, seal, DateTimeOffset.UtcNow, manifest?.Sha256);
         if (!Path.IsPathFullyQualified(rawPath) || rawPath.StartsWith(@"\\", StringComparison.Ordinal) ||
             !string.Equals(Path.GetExtension(rawPath), ".raw", StringComparison.OrdinalIgnoreCase) ||
             geometry.Bytes != plan.Target.Size)
@@ -76,14 +78,22 @@ internal static class PhysicalSectorWriter
         try
         {
             journal.Record("Validando destino e origem", detail: JsonSerializer.Serialize(
-                new { plan.Target, destination.Identity, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256 }));
+                new { plan.Target, destination.Identity, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256,
+                    Mode = manifest is null ? "Integral" : "Inteligente", SparseManifestSha256 = manifest?.Sha256 }));
             using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            if (manifest is not null)
+            {
+                journal.Record("Conferindo o RAW e todas as faixas do mapa selado");
+                SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token);
+            }
             var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
             if (evidence.IdentificationIssues.Count != 0)
                 throw new InvalidOperationException(string.Join(" ", evidence.IdentificationIssues));
             var state = await storage.ReadAsync(token);
             var protectedPaths = evidence.ProtectedPaths.Append(StorageVolumes.ObserveOpened("Origem RAW", source.SafeFileHandle))
                 .Append(StorageVolumes.Observe("Diário da gravação", journalFolder)).ToArray();
+            if (manifest is not null)
+                protectedPaths = [.. protectedPaths, StorageVolumes.ObserveOpened("Mapa selado", manifest.Handle)];
             var volumes = StorageVolumes.ObserveTargetVolumes(plan.Target, state);
             var issues = TargetProtection.FindIssues(plan.Target, state, StorageVolumes.ObserveInterface(plan.Target), protectedPaths, volumes);
             if (issues.Count != 0)
@@ -93,9 +103,8 @@ internal static class PhysicalSectorWriter
             permit.DemandLiveIdentity();
             journal.Record("Bloqueando volumes do SSD autorizado");
             destination.LockVolumes(volumes);
-            transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes);
-            SectorTransfer.CopyAndVerify(source, geometry.Bytes, geometry.LogicalSector, seal.Sha256, transfer,
-                () => transfer.Record("Intenção de gravação"), token, null, transfer.ConfirmRead);
+            transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes, token);
+            transfer.CopyAndVerify(source, geometry.LogicalSector, seal.Sha256, manifest?.Seal, token);
             transfer.Record("Gravação e releitura pelo handle concluídas");
         }
         catch (Exception error)

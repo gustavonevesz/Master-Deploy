@@ -111,6 +111,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public ICommand CreatePhysical { get; }
     public ICommand VerifyPhysical { get; }
     public bool ValidateVirtualClone { get; set; }
+    public bool UseIntelligentClone { get; set; }
     public string ImagePreparationStatus { get; private set; } = "";
     public string PreparedSourceDescription { get; private set; } = "";
     public ICommand CheckAsAdministrator { get; }
@@ -420,6 +421,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         if (!CanCheckPhysical() || SelectedDevice is not { Disk: var disk } || IsoImages.Selected is not { } iso)
             return;
         var receipt = verify ? completedWrite : null;
+        string? manifestPath = null;
         string rawPath;
         if (receipt is { } previous)
             rawPath = previous.RawPath;
@@ -434,6 +436,18 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             if (picker.ShowDialog() != true)
                 return;
             rawPath = picker.FileName;
+            if (UseIntelligentClone)
+            {
+                var manifestPicker = new OpenFileDialog
+                {
+                    Title = "Selecionar o mapa selado do RAW",
+                    Filter = "Mapa selado (*.json)|*.json",
+                    CheckFileExists = true
+                };
+                if (manifestPicker.ShowDialog() != true)
+                    return;
+                manifestPath = manifestPicker.FileName;
+            }
         }
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -450,7 +464,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow);
             SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
                 "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
-            var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge),
+            var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge, manifestPath),
                 verify ? null : Confirm, cancellation.Token);
             if (result is { Status: "Gravado", Challenge: { } challenge })
                 completedWrite = (rawPath, challenge);
@@ -460,12 +474,16 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     if (revision != storageSession.NotificationRevision || cancellation.IsCancellationRequested ||
-                        challenge.Operation != plan.Id || challenge.Geometry.Bytes != disk.Size)
+                        challenge.Operation != plan.Id || challenge.Geometry.Bytes != disk.Size ||
+                        (manifestPath is not null) != (challenge.SparseManifestSha256 is not null))
                         return false;
+                    string strategy = challenge.SparseManifestSha256 is { } digest
+                        ? $"Clonagem inteligente · SHA-256 do mapa: {digest}"
+                        : "Clonagem integral · gravação de todos os setores";
                     var description = $"SSD externo: {disk.Model} · {challenge.Geometry.Bytes:N0} bytes\n" +
                         $"Identidade: {challenge.Identity.Source} · final da série ou WWN {challenge.Identity.SerialSuffix}\n" +
                         $"Identificador da sessão: {challenge.Identity.Key[..12]}\n" +
-                        $"SHA-256 do RAW: {challenge.Seal.Sha256}\n\n" +
+                        $"SHA-256 do RAW: {challenge.Seal.Sha256}\n{strategy}\n\n" +
                         "Todos os dados neste SSD serão apagados. Autoriza esta gravação em bancada isolada?";
                     bool confirmed = System.Windows.MessageBox.Show(description, "Autorizar gravação física",
                         System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning,

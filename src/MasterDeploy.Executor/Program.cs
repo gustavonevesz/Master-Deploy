@@ -92,7 +92,7 @@ internal static class Program
             var request = await PhysicalProtocol.ReadAsync<PhysicalArtifactRequest>(pipe, handshake);
             var plan = request.Plan;
             new PhysicalSession(id).Consume(plan, DateTimeOffset.UtcNow);
-            if (verify != (request.Receipt is not null))
+            if (verify != (request.Receipt is not null) || (verify && request.SparseManifestPath is not null))
                 throw new InvalidDataException("Pedido de implantação incompatível com a operação.");
             if (!Path.IsPathFullyQualified(request.RawPath) || request.RawPath.StartsWith(@"\\", StringComparison.Ordinal) ||
                 !string.Equals(Path.GetExtension(request.RawPath), ".raw", StringComparison.OrdinalIgnoreCase))
@@ -121,10 +121,13 @@ internal static class Program
                 return;
             }
 
+            using var manifest = request.SparseManifestPath is { } manifestPath
+                ? PhysicalSparseManifest.Open(manifestPath, seal, geometry)
+                : null;
             using var device = PhysicalSectorWriter.Bind(plan, geometry);
             plan = plan with { RequestedAt = DateTimeOffset.UtcNow };
             var challenge = new PhysicalWriteChallenge(id, Guid.NewGuid(), plan.RequestedAt.AddMinutes(3),
-                device.Identity, geometry, seal);
+                device.Identity, geometry, seal, manifest?.Sha256);
             await PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("AguardandoAutorizacao",
                 "Confira o SSD e o SHA-256 do RAW antes de autorizar.", challenge), handshake);
             using var consent = CancellationTokenSource.CreateLinkedTokenSource(handshake, lifetime.Token, device.Disconnected);
@@ -143,7 +146,7 @@ internal static class Program
 
             peer = CancelWhenPeerLeavesAsync(pipe, lifetime);
             await PhysicalSectorWriter.TransferAsync(plan, geometry, request.RawPath, seal, device,
-                challenge, approval, lifetime.Token);
+                challenge, approval, lifetime.Token, manifest);
             await PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("Gravado",
                 "Gravação, flush e releitura pelo mesmo handle concluídos.", challenge), lifetime.Token);
         }

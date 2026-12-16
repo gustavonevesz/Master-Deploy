@@ -92,7 +92,7 @@ public sealed class SparseSectorTransferTests
             data.CopyTo(Bytes.AsSpan((int)offset));
         }
 
-        public void ClearZeroRange(ZeroSectorRange range)
+        public void ClearZeroRange(ZeroSectorRange range, CancellationToken token)
         {
             Clears++;
             Bytes.AsSpan((int)range.Offset, (int)range.Bytes).Clear();

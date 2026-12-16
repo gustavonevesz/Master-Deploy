@@ -15,7 +15,7 @@
 
 ## Roadmap de implantação
 
-1. 0.1.16 · Consolidar o diagnóstico da invalidação e os benchmarks. Validar o motor inteligente em VM, incluindo boot Legacy e recuperação. Preservar o modo integral. A escrita física Legacy/MBR exige homologação e autorização próprias.
+1. 0.1.16 · WinRE Legacy aprovado em VM. Modo inteligente integrado à sessão física candidata, com validação virtual do diário e limpeza seletiva. Homologar as faixas descartáveis do KingFast com autorização própria antes da primeira implantação completa.
 2. UEFI/GPT · Validar como etapa separada depois do aceite de Legacy.
 3. Provisionamento · Oferecer Windows Clean e Master Health Corporate. O corporativo terá modos Estoque, com imagem generalizada, e Personalizado, com dados individuais fornecidos antecipadamente quando disponíveis. Ambos compartilham o motor. A identidade visual prevê fundo verde naval e logotipo branco Master Health.
 4. Master Deploy Setup · No destino, configurar patrimônio, nome, setor, IPv4/máscara/gateway/DNS, contas locais, Thunderbird, Nextcloud e os demais itens da especificação corporativa. O fluxo é idempotente, retoma após reinicialização e registra o que está pendente e concluído.

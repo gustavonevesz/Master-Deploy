@@ -13,15 +13,16 @@ namespace MasterDeploy.Windows;
 
 public sealed record PhysicalCheckResult(PhysicalPreflight? Preflight, string Status, string? Issue);
 
-public sealed record PhysicalArtifactRequest(PhysicalPlan Plan, string RawPath, PhysicalWriteChallenge? Receipt = null);
+public sealed record PhysicalArtifactRequest(PhysicalPlan Plan, string RawPath, PhysicalWriteChallenge? Receipt = null,
+    string? SparseManifestPath = null);
 
 public sealed record PhysicalWriteChallenge(Guid Operation, Guid Nonce, DateTimeOffset Expires,
-    PhysicalMediaIdentity Identity, DiskGeometry Geometry, SectorImageSeal Seal)
+    PhysicalMediaIdentity Identity, DiskGeometry Geometry, SectorImageSeal Seal, string? SparseManifestSha256 = null)
 {
     internal bool Matches(PhysicalPlan plan, DiskGeometry geometry, SectorImageSeal seal,
-        PhysicalMediaIdentity observed, Guid approval, DateTimeOffset now) =>
+        PhysicalMediaIdentity observed, Guid approval, DateTimeOffset now, string? sparseManifestSha256 = null) =>
         Operation == plan.Id && Nonce != Guid.Empty && approval == Nonce && now < Expires &&
-        Geometry == geometry && Seal == seal && Identity == observed;
+        Geometry == geometry && Seal == seal && Identity == observed && SparseManifestSha256 == sparseManifestSha256;
 }
 
 public sealed record PhysicalOperationFrame(string Status, string Message, PhysicalWriteChallenge? Challenge = null);

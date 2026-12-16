@@ -10,7 +10,7 @@ public sealed record SparseReadback(int DataBlocks, long AllocatedZeroBytesRead)
 public interface ISparseSectorDestination : ISectorDestination
 {
     // The adapter is responsible for enforcing the approved zero strategy and proving logical zeros.
-    void ClearZeroRange(ZeroSectorRange range);
+    void ClearZeroRange(ZeroSectorRange range, CancellationToken token);
     long VerifyZeroRange(ZeroSectorRange range, CancellationToken token);
 }
 
@@ -44,7 +44,7 @@ public static partial class SectorTransfer
         {
             token.ThrowIfCancellationRequested();
             destination.Revalidate();
-            destination.ClearZeroRange(hole);
+            destination.ClearZeroRange(hole, token);
         }
 
         token.ThrowIfCancellationRequested();
@@ -61,6 +61,44 @@ public static partial class SectorTransfer
     }
 
     public static void ValidateSparseSeal(SparseCloneSeal seal, int sectorSize) => SnapshotSparseBlocks(seal, sectorSize, out _);
+
+    // Confirm the entire RAW and every omitted range before allowing a physical write.
+    public static void ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token)
+    {
+        if (!source.CanRead || !source.CanSeek || source.Length != seal.Bytes)
+            throw new InvalidDataException("A origem RAW diverge da capacidade do manifesto.");
+        var blocks = SnapshotSparseBlocks(seal, sectorSize, out _);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[SparseBlockBytes];
+        source.Position = 0;
+        foreach (var block in blocks)
+        {
+            HashZeroRangesUntil(block.Offset);
+            token.ThrowIfCancellationRequested();
+            var data = buffer.AsSpan(0, block.Bytes);
+            source.ReadExactly(data);
+            ValidateSparseBlock(block, data);
+            hash.AppendData(data);
+        }
+        HashZeroRangesUntil(seal.Bytes);
+        token.ThrowIfCancellationRequested();
+        if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(seal.RawSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("O RAW diverge do SHA-256 aprovado.");
+
+        void HashZeroRangesUntil(long end)
+        {
+            while (source.Position < end)
+            {
+                token.ThrowIfCancellationRequested();
+                long offset = source.Position;
+                var data = buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - offset));
+                source.ReadExactly(data);
+                if (data.ContainsAnyExcept((byte)0))
+                    throw new InvalidDataException($"O mapa omite dados do RAW no offset {offset}.");
+                hash.AppendData(data);
+            }
+        }
+    }
 
     private static SealedCloneBlock[] SnapshotSparseBlocks(SparseCloneSeal seal, int sectorSize, out List<ZeroSectorRange> holes)
     {

@@ -147,8 +147,9 @@ internal static class LabSparseClone
             flushed?.Invoke();
         }
 
-        public void ClearZeroRange(ZeroSectorRange range)
+        public void ClearZeroRange(ZeroSectorRange range, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             allocation = null;
             ZeroRange(file, new(range.Offset, range.Bytes));
         }

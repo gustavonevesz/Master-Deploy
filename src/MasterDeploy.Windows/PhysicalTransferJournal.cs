@@ -11,21 +11,24 @@ internal sealed class PhysicalWritePermit : IDisposable
     private readonly PartitionSnapshot[] partitions;
     private readonly DiskGeometry geometry;
     private readonly SectorImageSeal seal;
+    private readonly string? sparseManifestSha256;
     private readonly Action verifyHeldIdentity;
     private readonly IDisposable? heldHandle;
     private int consumed, invalidated;
 
-    internal PhysicalWritePermit(PhysicalPlan plan, DiskGeometry geometry, SectorImageSeal seal, Action verifyHeldIdentity, IDisposable? heldHandle = null)
+    internal PhysicalWritePermit(PhysicalPlan plan, DiskGeometry geometry, SectorImageSeal seal, Action verifyHeldIdentity,
+        IDisposable? heldHandle = null, string? sparseManifestSha256 = null)
     {
         approved = plan;
         partitions = plan.Target.Partitions.ToArray();
         this.geometry = geometry;
         this.seal = seal;
+        this.sparseManifestSha256 = sparseManifestSha256;
         this.verifyHeldIdentity = verifyHeldIdentity;
         this.heldHandle = heldHandle;
     }
 
-    internal void Consume(PhysicalPlan plan, DiskGeometry observed, SectorImageSeal image, DateTimeOffset now)
+    internal void Consume(PhysicalPlan plan, DiskGeometry observed, SectorImageSeal image, DateTimeOffset now, string? observedManifestSha256 = null)
     {
         if (Interlocked.Exchange(ref consumed, 1) != 0)
             throw new InvalidOperationException("A autorização de gravação já foi consumida.");
@@ -33,7 +36,7 @@ internal sealed class PhysicalWritePermit : IDisposable
         if (plan.RequestedAt != approved.RequestedAt || plan.Source != approved.Source ||
             plan.Target.Number != approved.Target.Number || !StoragePolicy.SameDisk(plan.Target, approved.Target) ||
             !partitions.SequenceEqual(plan.Target.Partitions) || geometry != observed || seal != image ||
-            observed.Bytes != plan.Target.Size)
+            observed.Bytes != plan.Target.Size || sparseManifestSha256 != observedManifestSha256)
             throw new InvalidDataException("O destino ou a imagem diverge da autorização.");
         if (plan.Target.IsBoot != false || plan.Target.IsSystem != false || plan.Target.IsClustered != false ||
             plan.Target.IsOffline != false || plan.Target.IsReadOnly != false ||
@@ -63,17 +66,17 @@ internal sealed class PhysicalWritePermit : IDisposable
 }
 
 internal sealed record PhysicalTransferEntry(Guid Operation, DateTimeOffset At, string Stage,
-    long AcknowledgedBytes, long PossibleWriteEnd, long VerifiedBytes, bool Flushed, string? Detail);
+    long AcknowledgedBytes, long PossibleWriteEnd, long VerifiedBytes, bool Flushed, string? Detail, long? PossibleWriteStart = null);
 
 internal sealed class PhysicalTransferJournal(string path, Guid operation) : IDisposable
 {
     private readonly FileStream file = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
 
     internal void Record(string stage, long acknowledged = 0, long possibleEnd = 0, long verified = 0,
-        bool flushed = false, string? detail = null)
+        bool flushed = false, string? detail = null, long? possibleStart = null)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(
-            new PhysicalTransferEntry(operation, DateTimeOffset.UtcNow, stage, acknowledged, possibleEnd, verified, flushed, detail));
+            new PhysicalTransferEntry(operation, DateTimeOffset.UtcNow, stage, acknowledged, possibleEnd, verified, flushed, detail, possibleStart));
         file.Write(json);
         file.WriteByte((byte)'\n');
         file.Flush(flushToDisk: true);
@@ -83,16 +86,32 @@ internal sealed class PhysicalTransferJournal(string path, Guid operation) : IDi
 }
 
 internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalTransferJournal journal,
-    PhysicalWritePermit permit, long capacity) : ISectorDestination
+    PhysicalWritePermit permit, long capacity, CancellationToken sessionToken = default) : ISparseSectorDestination
 {
     private const long JournalWindow = 64L << 20;
     private long windowEnd, attemptedEnd, accepted, verified;
+    private long? attemptedStart;
+    private bool windowClearsZeros;
     private bool flushed;
 
     internal void ConfirmRead(long bytes) => verified = bytes;
 
+    internal void CopyAndVerify(Stream source, int sectorSize, string rawSha256, SparseCloneSeal? manifest,
+        CancellationToken token)
+    {
+        if (manifest is null)
+        {
+            SectorTransfer.CopyAndVerify(source, capacity, sectorSize, rawSha256, this,
+                () => Record("Intenção de gravação"), token, verified: ConfirmRead);
+            return;
+        }
+        SectorTransfer.CopySparseAndVerify(source, manifest, capacity, sectorSize, this,
+            () => Record("Intenção de gravação inteligente"), token);
+        ConfirmRead(capacity);
+    }
+
     internal void Record(string stage, string? detail = null) =>
-        journal.Record(stage, accepted, attemptedEnd, verified, flushed, detail);
+        journal.Record(stage, accepted, attemptedEnd, verified, flushed, detail, attemptedStart);
 
     public void Revalidate()
     {
@@ -100,18 +119,60 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         disk.Revalidate();
     }
 
-    public void Write(long offset, ReadOnlySpan<byte> bytes)
+    public void Write(long offset, ReadOnlySpan<byte> bytes) => WriteRange(offset, bytes, clearsZeros: false);
+
+    private void WriteRange(long offset, ReadOnlySpan<byte> bytes, bool clearsZeros)
     {
-        var end = checked(offset + bytes.Length);
-        if (end > windowEnd)
+        long end = checked(offset + bytes.Length);
+        if (offset < 0 || bytes.IsEmpty || end > capacity)
+            throw new InvalidDataException("A faixa de escrita excede o SSD autorizado.");
+        if (offset != attemptedEnd || end > windowEnd || clearsZeros != windowClearsZeros)
         {
-            windowEnd = Math.Min(capacity, checked(offset + Math.Max(JournalWindow, bytes.Length)));
-            journal.Record("Janela de gravação reservada", accepted, windowEnd);
+            windowEnd = offset + Math.Min(capacity - offset, Math.Max(JournalWindow, bytes.Length));
+            windowClearsZeros = clearsZeros;
+            var stage = clearsZeros ? "Janela de limpeza de zeros reservada" : "Janela de gravação reservada";
+            journal.Record(stage, accepted, windowEnd, possibleStart: offset);
         }
-        // The durable window bounds possible writes after a crash. The in-process failure can report the exact attempted end.
+        attemptedStart = offset;
         attemptedEnd = end;
+        Revalidate();
+        sessionToken.ThrowIfCancellationRequested();
         disk.Write(offset, bytes);
-        accepted = end;
+        accepted += bytes.Length;
+    }
+
+    public void ClearZeroRange(ZeroSectorRange range, CancellationToken token) =>
+        InspectZeroRange(range, clear: true, token);
+
+    public long VerifyZeroRange(ZeroSectorRange range, CancellationToken token) =>
+        InspectZeroRange(range, clear: false, token);
+
+    private byte[]? zeroBuffer;
+
+    private long InspectZeroRange(ZeroSectorRange range, bool clear, CancellationToken token)
+    {
+        if (range.Offset < 0 || range.Bytes <= 0 || range.Offset > capacity || range.Bytes > capacity - range.Offset)
+            throw new InvalidDataException("A faixa de zero excede o SSD autorizado.");
+        var buffer = zeroBuffer ??= new byte[SectorTransfer.SparseBlockBytes];
+        for (long consumed = 0; consumed < range.Bytes;)
+        {
+            token.ThrowIfCancellationRequested();
+            long offset = range.Offset + consumed;
+            var data = buffer.AsSpan(0, (int)Math.Min(buffer.Length, range.Bytes - consumed));
+            Revalidate();
+            if (disk.Read(offset, data) != data.Length)
+                throw new IOException($"Leitura incompleta no offset {offset}.");
+            if (data.ContainsAnyExcept((byte)0))
+            {
+                if (!clear)
+                    throw new InvalidDataException($"A releitura encontrou dados em uma faixa de zero no offset {offset}.");
+                token.ThrowIfCancellationRequested();
+                data.Clear();
+                WriteRange(offset, data, clearsZeros: true);
+            }
+            consumed += data.Length;
+        }
+        return range.Bytes;
     }
 
     public int Read(long offset, Span<byte> buffer) => disk.Read(offset, buffer);

@@ -172,6 +172,8 @@
               <Button Content="Criar SSD" Command="{Binding CreatePhysical}" Margin="0,0,8,8" />
               <Button Content="Verificar SSD gravado" Command="{Binding VerifyPhysical}" Margin="0,0,8,8" />
             </WrapPanel>
+            <CheckBox Content="Usar clonagem inteligente com mapa selado" IsChecked="{Binding UseIntelligentClone}"
+                      IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
             <CheckBox Content="Validar a cópia e o boot em outra VM" IsChecked="{Binding ValidateVirtualClone}"
                       IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
             <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding PreparedSourceDescription}" TextWrapping="Wrap" />

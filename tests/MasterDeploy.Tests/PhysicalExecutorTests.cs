@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MasterDeploy.Application;
@@ -152,10 +152,103 @@ public sealed class PhysicalExecutorTests
         }
     }
 
+    [Fact]
+    public void SparseApprovalCannotAuthorizeAnotherMapOrTheIntegralMode()
+    {
+        var plan = new PhysicalPlan(Guid.NewGuid(), Disk, Source, Now);
+        var identity = new PhysicalMediaIdentity("ATA", new string('D', 64), "0012");
+        var mapHash = new string('E', 64);
+        var challenge = new PhysicalWriteChallenge(plan.Id, Guid.NewGuid(), Now.AddMinutes(1), identity,
+            Geometry, Seal, mapHash);
+        Assert.True(challenge.Matches(plan, Geometry, Seal, identity, challenge.Nonce, Now, mapHash));
+        Assert.False(challenge.Matches(plan, Geometry, Seal, identity, challenge.Nonce, Now));
+        Assert.False(challenge.Matches(plan, Geometry, Seal, identity, challenge.Nonce, Now, new string('F', 64)));
+
+        using var permit = new PhysicalWritePermit(plan, Geometry, Seal, () => { }, sparseManifestSha256: mapHash);
+        Assert.Throws<InvalidDataException>(() => permit.Consume(plan, Geometry, Seal, Now));
+        Assert.Throws<InvalidOperationException>(() => permit.Consume(plan, Geometry, Seal, Now, mapHash));
+    }
+
+    [Fact]
+    public void SparseSourceRejectsAValidRawHashWhenTheManifestOmitsNonzeroBytes()
+    {
+        var raw = new byte[3 * 512];
+        raw[0] = 7;
+        raw[512] = 9;
+        var map = new SparseCloneSeal(1, raw.Length, Convert.ToHexString(SHA256.HashData(raw)),
+            [new(0, 512, Convert.ToHexString(SHA256.HashData(raw.AsSpan(0, 512))))]);
+        using var source = new MemoryStream(raw);
+        Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void SmartTransferJournalsDisjointWritesAndSkipsCleanGaps(bool reused, bool failDuringCleanup)
+    {
+        var raw = new byte[5 * 512];
+        raw[0] = 7;
+        raw[3 * 512] = 9;
+        string rawHash = Convert.ToHexString(SHA256.HashData(raw));
+        var map = new SparseCloneSeal(1, raw.Length, rawHash, [BlockAt(0), BlockAt(3 * 512)]);
+        using var source = new MemoryStream(raw);
+        SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None);
+
+        var directory = Directory.CreateTempSubdirectory();
+        string path = Path.Combine(directory.FullName, "smart.jsonl");
+        try
+        {
+            var plan = new PhysicalPlan(Guid.NewGuid(), Disk, Source, Now);
+            using var permit = new PhysicalWritePermit(plan, Geometry, Seal, () => { });
+            permit.Consume(plan, Geometry, Seal, Now);
+            var disk = new FixtureDisk(raw.Length) { FailOnWrite = failDuringCleanup ? 3 : 0 };
+            if (reused)
+                disk.Content[512] = 0xD3;
+            using (var journal = new PhysicalTransferJournal(path, plan.Id))
+            {
+                var transfer = new JournaledSectorTransfer(disk, journal, permit, raw.Length);
+                if (failDuringCleanup)
+                {
+                    Assert.Throws<IOException>(() => transfer.CopyAndVerify(source, 512, rawHash, map, CancellationToken.None));
+                    transfer.Record("failure");
+                }
+                else
+                {
+                    transfer.CopyAndVerify(source, 512, rawHash, map, CancellationToken.None);
+                    transfer.Record("verified");
+                    Assert.Equal(rawHash, SectorTransfer.VerifyReadback(disk, raw.Length, 512, rawHash, CancellationToken.None));
+                }
+            }
+
+            var events = File.ReadLines(path).Select(line => JsonSerializer.Deserialize<PhysicalTransferEntry>(line)!).ToArray();
+            Assert.Equal(reused ? 3 : 2, disk.Writes);
+            Assert.Equal(failDuringCleanup ? 0 : 1, disk.Flushes);
+            Assert.Equal(reused && !failDuringCleanup ? 2048 : 1024, events[^1].AcknowledgedBytes);
+            Assert.Equal(failDuringCleanup ? 0 : raw.Length, events[^1].VerifiedBytes);
+            Assert.Equal(reused, events.Any(item => item.Stage == "Janela de limpeza de zeros reservada" &&
+                item.PossibleWriteStart == 512));
+            if (failDuringCleanup)
+            {
+                Assert.Equal(512, events[^1].PossibleWriteStart);
+                Assert.Equal(1536, events[^1].PossibleWriteEnd);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+            directory.Delete();
+        }
+
+        SealedCloneBlock BlockAt(int offset) =>
+            new(offset, 512, Convert.ToHexString(SHA256.HashData(raw.AsSpan(offset, 512))));
+    }
+
     private sealed class FixtureDisk(int bytes) : ISectorDestination
     {
         internal byte[] Content { get; } = new byte[bytes];
         internal bool FailSecondWrite { get; init; }
+        internal int FailOnWrite { get; init; }
         internal bool FailFlush { get; init; }
         internal int Reads { get; private set; }
         internal int Writes { get; private set; }
@@ -164,7 +257,7 @@ public sealed class PhysicalExecutorTests
         public void Write(long offset, ReadOnlySpan<byte> data)
         {
             Writes++;
-            if (FailSecondWrite && Writes == 2)
+            if (Writes == FailOnWrite || (FailSecondWrite && Writes == 2))
             {
                 data[..1].CopyTo(Content.AsSpan((int)offset));
                 throw new IOException("partial write");

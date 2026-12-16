@@ -135,49 +135,37 @@
               <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
               </Grid.RowDefinitions>
               <Label Content="Imagem do Windows" Target="{Binding ElementName=IsoPicker}" Padding="0,0,0,6" FontWeight="SemiBold" />
               <ComboBox x:Name="IsoPicker" Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
                         DisplayMemberPath="Name" />
               <Button Grid.Row="1" Grid.Column="1" Content="Importar ISO…" Command="{Binding Import}" Margin="0,0,0,8" />
-              <StackPanel Grid.Row="2" Orientation="Horizontal" Grid.ColumnSpan="2"
-                          Visibility="{Binding RequiresWindowsProfile, Converter={StaticResource BooleanVisibility}}">
-                <Label Content="Perfil da ISO importada" Target="{Binding ElementName=WindowsProfilePicker}" Padding="0,4,8,4" />
-                <ComboBox x:Name="WindowsProfilePicker" ItemsSource="{Binding WindowsProfiles}"
-                          SelectedItem="{Binding WindowsVersion, Mode=TwoWay}" />
-              </StackPanel>
+
             </Grid>
             <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding IsoImages.Status}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
             <Label Content="Modo de inicialização" Target="{Binding ElementName=FirmwarePicker}" Padding="0,8,0,6" FontWeight="SemiBold" />
             <ComboBox x:Name="FirmwarePicker" ItemsSource="{Binding Firmwares}" SelectedItem="{Binding Firmware, Mode=TwoWay}"
                       HorizontalAlignment="Left" />
-            <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding IsoImages.FirmwareHint}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Label Content="Perfil" Target="{Binding ElementName=DeploymentProfilePicker}" Padding="0,8,0,6" FontWeight="SemiBold" />
+            <ComboBox x:Name="DeploymentProfilePicker" ItemsSource="{Binding DeploymentProfiles}"
+                      SelectedItem="{Binding DeploymentProfile, Mode=TwoWay}" HorizontalAlignment="Left" />
+            <TextBlock Text="Disponível nesta versão · Windows 10 Pro x64, básico, Legacy/MBR."
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
           </StackPanel>
         </Border>
 
         <StackPanel Margin="0,14,0,8">
           <WrapPanel>
-            <Button x:Name="CreateSimulationButton" Style="{StaticResource AccentButtonStyle}" Content="Criar em simulação"
-                    Padding="20,9" Margin="0,0,8,8" Command="{Binding Run}" />
+            <Button x:Name="CreateSsdButton" Style="{StaticResource AccentButtonStyle}" Content="Criar SSD"
+                    Padding="20,9" Margin="0,0,8,8" Command="{Binding CreatePhysical}" />
             <Button Content="Cancelar" Command="{Binding Cancel}"
                     Visibility="{Binding IsBusyOperation, Converter={StaticResource BooleanVisibility}}" />
           </WrapPanel>
           <StackPanel Visibility="{Binding IsPhysicalProfile, Converter={StaticResource BooleanVisibility}}">
-            <WrapPanel>
-              <Button Content="Pré-verificar implantação" Command="{Binding CheckPhysical}" Margin="0,0,8,8" />
-              <Button Content="Revalidar com UAC" Command="{Binding CheckAsAdministrator}" Margin="0,0,8,8" />
-              <Button Content="Preparar imagem" Command="{Binding PrepareImage}" Margin="0,0,8,8" />
-              <Button Content="Criar SSD" Command="{Binding CreatePhysical}" Margin="0,0,8,8" />
-              <Button Content="Verificar SSD gravado" Command="{Binding VerifyPhysical}" Margin="0,0,8,8" />
-            </WrapPanel>
-            <CheckBox Content="Usar clonagem inteligente com mapa selado" IsChecked="{Binding UseIntelligentClone}"
-                      IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
-            <CheckBox Content="Validar a cópia e o boot em outra VM" IsChecked="{Binding ValidateVirtualClone}"
-                      IsEnabled="{Binding CanConfigure}" Margin="0,0,0,8" />
-            <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding PreparedSourceDescription}" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding ImagePreparationStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,4" />
+            <ProgressBar Height="4" IsIndeterminate="True" Margin="0,4,0,4"
+                         Visibility="{Binding IsPhysicalTransferRunning, Converter={StaticResource BooleanVisibility}}" />
+            <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding PhysicalElapsed}" />
             <TextBlock Text="{Binding PhysicalStatus}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Margin="0,4,0,0" />
           </StackPanel>
           <TextBlock Style="{StaticResource OptionalStatus}" Text="{Binding SimulationStatus}" TextWrapping="Wrap"
@@ -221,10 +209,21 @@
 
         <Expander Header="Opções avançadas" Margin="0,8,0,0">
           <StackPanel Margin="10,8,10,12" IsEnabled="{Binding CanConfigure}">
+            <WrapPanel>
+              <Button x:Name="CreateSimulationButton" Content="Criar em simulação" Command="{Binding Run}" Margin="0,0,8,8" />
+              <Button Content="Pré-verificar implantação" Command="{Binding CheckPhysical}" Margin="0,0,8,8" />
+              <Button Content="Revalidar com UAC" Command="{Binding CheckAsAdministrator}" Margin="0,0,8,8" />
+              <Button Content="Verificar SSD gravado" Command="{Binding VerifyPhysical}" Margin="0,0,8,8" />
+            </WrapPanel>
             <Label Content="Tipo de preparação" Target="{Binding ElementName=ModePicker}" Padding="0,0,0,5" />
             <ComboBox x:Name="ModePicker" ItemsSource="{Binding Modes}" SelectedItem="{Binding Mode, Mode=TwoWay}" HorizontalAlignment="Left" />
             <CheckBox Content="Injetar falha de formatação na simulação" IsChecked="{Binding FailFormatting}" Margin="0,2,0,12" />
             <StackPanel DataContext="{Binding IsoImages}">
+              <StackPanel Orientation="Horizontal" Visibility="{Binding RequiresWindowsProfile, Converter={StaticResource BooleanVisibility}}">
+                <Label Content="Versão da ISO para simulação" Target="{Binding ElementName=WindowsProfilePicker}" />
+                <ComboBox x:Name="WindowsProfilePicker" ItemsSource="{Binding WindowsProfiles}"
+                          SelectedItem="{Binding WindowsVersion, Mode=TwoWay}" />
+              </StackPanel>
               <TextBlock Text="{Binding SelectedPath}" TextWrapping="Wrap" />
               <Label Content="SHA-256 de referência (opcional)" Target="{Binding ElementName=HashInput}" Padding="0,6,0,5" />
               <TextBox x:Name="HashInput" Text="{Binding ExpectedHash, UpdateSourceTrigger=PropertyChanged}"

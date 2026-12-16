@@ -156,7 +156,9 @@ internal static class Program
 
             peer = CancelWhenPeerLeavesAsync(pipe, lifetime);
             await PhysicalSectorWriter.TransferAsync(plan, geometry, request.RawPath, seal, device,
-                challenge, approval, lifetime.Token, manifest);
+                challenge, approval, lifetime.Token, manifest, message =>
+                    PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("Progresso", message), lifetime.Token)
+                        .GetAwaiter().GetResult());
             await PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("Gravado",
                 "Gravação, flush e releitura pelo mesmo handle concluídos.", challenge), lifetime.Token);
         }

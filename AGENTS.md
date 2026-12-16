@@ -13,6 +13,8 @@
 - Preserve os módulos e contratos de Clean Architecture. Aplique SOLID, DRY e KISS de forma pragmática. Reutilize componentes e corrija a causa das falhas.
 - Aprofunde a análise de integridade, segurança, concorrência e algoritmos críticos. Nas demais tarefas, use esforço proporcional e leia primeiro os arquivos responsáveis.
 - Retome processos e evidências existentes. Automatize passos determinísticos, acompanhe operações longas por marcos, limite a saída dos comandos e pesquise externamente quando necessário.
+- Priorize o fluxo operacional completo e o menor conjunto de mudanças que preserve a segurança e a qualidade. Evite novos ciclos de análise quando o próximo passo já estiver aprovado. Reaproveite artefatos, testes e medições válidos.
+- Use buscas e saídas focadas no contrato alterado. Rode testes direcionados durante a implementação e a regressão no marco de publicação. Documente o resultado, o limite observado e a ação necessária em caso de bloqueio.
 - Use testes focados durante o desenvolvimento e regressão completa antes da entrega ou após alterações críticas. Registre decisões, estado, roadmap e benchmarks nos documentos existentes, com evidência e limites explícitos.
 
 ## Segurança

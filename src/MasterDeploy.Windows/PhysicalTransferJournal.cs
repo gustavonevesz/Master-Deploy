@@ -93,6 +93,9 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     private long? attemptedStart;
     private bool windowClearsZeros;
     private bool flushed;
+    private long readAfterFlush;
+    private readonly System.Diagnostics.Stopwatch progressClock = System.Diagnostics.Stopwatch.StartNew();
+    internal Action<string>? Progress { get; init; }
 
     internal JournaledSectorTransfer(ISectorDestination disk, PhysicalTransferJournal journal, PhysicalWritePermit permit,
         long capacity, CancellationToken sessionToken = default)
@@ -145,6 +148,7 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         sessionToken.ThrowIfCancellationRequested();
         disk.Write(offset, bytes);
         accepted += bytes.Length;
+        ReportProgress();
     }
 
     public void ClearZeroRange(ZeroSectorRange range, CancellationToken token) =>
@@ -177,17 +181,38 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
                 WriteRange(offset, data, clearsZeros: true);
             }
             consumed += data.Length;
+            if (!clear)
+                readAfterFlush += data.Length;
+            ReportProgress();
         }
         return range.Bytes;
     }
 
-    public int Read(long offset, Span<byte> buffer) => disk.Read(offset, buffer);
+    public int Read(long offset, Span<byte> buffer)
+    {
+        int bytes = disk.Read(offset, buffer);
+        if (flushed)
+            readAfterFlush += bytes;
+        ReportProgress();
+        return bytes;
+    }
+
+    private void ReportProgress()
+    {
+        if (Progress is not { } report || progressClock.Elapsed < TimeSpan.FromSeconds(4))
+            return;
+        progressClock.Restart();
+        report(flushed ? $"Verificando os setores · {readAfterFlush * 100d / capacity:N1}%" :
+            $"Gravando e conferindo as regiões zeradas · {accepted / 1073741824d:N2} GiB gravados");
+    }
 
     public void Flush()
     {
+        Progress?.Invoke("Confirmando a persistência dos dados no SSD…");
         Record("Iniciando flush");
         disk.Flush();
         flushed = true;
         Record("Flush concluído");
+        Progress?.Invoke("Verificando os setores gravados…");
     }
 }

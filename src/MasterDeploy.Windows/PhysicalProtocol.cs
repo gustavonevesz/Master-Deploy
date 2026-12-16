@@ -182,7 +182,8 @@ public static class PhysicalProtocol
     }
 
     public static async Task<PhysicalOperationFrame> RequestArtifactAsync(PhysicalArtifactRequest request,
-        Func<PhysicalWriteChallenge, Task<bool>>? confirm, CancellationToken token)
+        Func<PhysicalWriteChallenge, Task<bool>>? confirm, CancellationToken token,
+        IProgress<PhysicalOperationFrame>? progress = null)
     {
         var helper = await Task.Run(TrustedHelperPath, token).ConfigureAwait(false);
         using var pipe = OpenPipe(request.Plan.Id);
@@ -204,14 +205,33 @@ public static class PhysicalProtocol
         await WriteAsync(pipe, request, handshake.Token).ConfigureAwait(false);
         var frame = await ReadAsync<PhysicalOperationFrame>(pipe, handshake.Token).ConfigureAwait(false);
         if (frame.Status == "VerificacaoIniciada")
-            return await ReadAsync<PhysicalOperationFrame>(pipe, token).ConfigureAwait(false);
+        {
+            progress?.Report(frame);
+            return await ReceiveResultAsync().ConfigureAwait(false);
+        }
         if (frame.Status != "AguardandoAutorizacao" || frame.Challenge is not { } challenge)
             return frame;
 
         bool accepted = confirm is not null && await confirm(challenge).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         await WriteAsync(pipe, accepted ? challenge.Nonce : Guid.Empty, handshake.Token).ConfigureAwait(false);
-        return await ReadAsync<PhysicalOperationFrame>(pipe, token).ConfigureAwait(false);
+        return await ReceiveResultAsync().ConfigureAwait(false);
+
+        async Task<PhysicalOperationFrame> ReceiveResultAsync()
+        {
+            while (true)
+            {
+                var update = await ReadAsync<PhysicalOperationFrame>(pipe, token).ConfigureAwait(false);
+                if (update.Status == "Progresso")
+                {
+                    progress?.Report(update);
+                    continue;
+                }
+                if (update.Status is "Gravado" or "Verificado")
+                    await process.WaitForExitAsync(token).ConfigureAwait(false);
+                return update;
+            }
+        }
     }
 
     private static Process? StartElevated(ProcessStartInfo start)

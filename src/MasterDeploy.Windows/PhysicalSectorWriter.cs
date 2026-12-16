@@ -40,7 +40,7 @@ internal static class PhysicalSectorWriter
 
     internal static async Task TransferAsync(PhysicalPlan plan, DiskGeometry geometry, string rawPath,
         SectorImageSeal seal, PhysicalDisk destination, PhysicalWriteChallenge challenge, Guid approval, CancellationToken token,
-        PhysicalSparseManifest? manifest = null)
+        PhysicalSparseManifest? manifest = null, Action<string>? progress = null)
     {
         if (!challenge.Matches(plan, geometry, seal, destination.Identity, approval, DateTimeOffset.UtcNow, manifest?.Sha256))
             DemandAuthorization();
@@ -83,6 +83,7 @@ internal static class PhysicalSectorWriter
             using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
             if (manifest is not null)
             {
+                progress?.Invoke("Conferindo a integridade do RAW e do mapa…");
                 journal.Record("Conferindo o RAW e todas as faixas do mapa selado");
                 SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token);
             }
@@ -101,9 +102,12 @@ internal static class PhysicalSectorWriter
 
             token.ThrowIfCancellationRequested();
             permit.DemandLiveIdentity();
+            progress?.Invoke("Bloqueando os volumes do SSD autorizado…");
             journal.Record("Bloqueando volumes do SSD autorizado");
             destination.LockVolumes(volumes);
-            transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes, token);
+            transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes, token)
+                { Progress = progress };
+            progress?.Invoke("Gravando o Windows e verificando as regiões zeradas…");
             transfer.CopyAndVerify(source, geometry.LogicalSector, seal.Sha256, manifest?.Seal, token);
             transfer.Record("Gravação e releitura pelo handle concluídas");
         }

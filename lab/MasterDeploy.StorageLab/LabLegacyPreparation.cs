@@ -8,7 +8,7 @@ namespace MasterDeploy.StorageLab;
 
 internal static partial class LabHost
 {
-    internal static async Task MaterializeRawAsync(string emulator, string run)
+    internal static async Task MaterializeRawAsync(string emulator, string run, string? outputDirectory = null)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "relatorio.json"), ".json");
@@ -27,9 +27,12 @@ internal static partial class LabHost
             disk.GetProperty("AfterSha256").GetString() == hash))
             throw new InvalidDataException("A imagem preparada diverge do SHA-256 registrado.");
 
-        string destination = Path.Combine(run, "sectors.raw");
-        string seal = Path.Combine(run, "sectors.json");
-        var destinationDrive = new DriveInfo(Path.GetPathRoot(run)!);
+        string outputRoot = Path.GetFullPath(outputDirectory ?? run);
+        if (!Directory.Exists(outputRoot) || File.GetAttributes(outputRoot).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("O diretório de exportação precisa ser local.");
+        string destination = Path.Combine(outputRoot, "sectors.raw");
+        string seal = Path.Combine(outputRoot, "sectors.json");
+        var destinationDrive = new DriveInfo(Path.GetPathRoot(outputRoot)!);
         if (File.Exists(destination) || File.Exists(seal) || !string.Equals(destinationDrive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
             throw new IOException("A exportação esparsa exige uma nova origem RAW em NTFS local.");
         using var map = System.Text.Json.JsonDocument.Parse(await ImageToolAsync(emulator, ["map", "-f", "qcow2", "--output=json", source]));

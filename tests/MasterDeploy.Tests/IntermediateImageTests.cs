@@ -31,6 +31,38 @@ public sealed class IntermediateImageTests
     }
 
     [Fact]
+    public void ArtifactCacheReusesRawAndOnlySelectsACompatibleMap()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root.FullName, "history", "run-legacy")).FullName;
+            using (var raw = File.OpenHandle(Path.Combine(folder, "sectors.raw"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                Assert.True(StorageVolumes.DeviceIoControl(raw, 0x000900c4, 0, 0, [], 0, out _, 0));
+                RandomAccess.SetLength(raw, Geometry.Bytes);
+            }
+            string rawHash = new('B', 64);
+            var seal = new SectorImageSeal(Geometry.Bytes, rawHash, new string('C', 64), Source.Sha256, Source.Edition.Index, "raw");
+            File.WriteAllText(Path.Combine(folder, "sectors.json"), JsonSerializer.Serialize(seal));
+            string mapPath = Path.Combine(folder, "sectors.map.json");
+            Assert.False(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None)!.HasMap);
+            File.WriteAllText(mapPath, "incompleto");
+            Assert.False(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None)!.HasMap);
+            var map = new SparseCloneSeal(1, Geometry.Bytes, rawHash, [new(0, 512, rawHash)]);
+            File.WriteAllText(mapPath, JsonSerializer.Serialize(map));
+            var found = ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None);
+            Assert.Equal(mapPath, found!.Map);
+            Assert.True(found.HasMap);
+            Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source with { Sha256 = new string('D', 64) },
+                Geometry, CancellationToken.None));
+            Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source,
+                Geometry with { Bytes = Geometry.Bytes + 512 }, CancellationToken.None));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void NativePhysicalEntryRejectsBeforeAnyWriteHandle() =>
         Assert.Throws<InvalidOperationException>(PhysicalSectorWriter.DemandAuthorization);
 

@@ -11,10 +11,127 @@ namespace MasterDeploy.Desktop;
 internal sealed record ImagePreparation(string Directory, string State, string? PreparedImage, string? VirtualClone,
     string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null, string? GoldenImage = null, bool Adapted = false);
 
+internal sealed record DeploymentArtifacts(string Raw, string Map, SectorImageSeal Seal, bool HasMap);
+
 internal static class ImagePreparationClient
 {
     private static readonly string RunRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy", "ImageRuns");
+
+    internal static async Task<DeploymentArtifacts> ResolveArtifactsAsync(DeploymentSource source, DiskGeometry geometry,
+        IProgress<string> progress, CancellationToken token)
+    {
+        var cached = FindArtifacts(RunRoot, source, geometry, token);
+        if (cached is { HasMap: true } found)
+        {
+            progress.Report("RAW e mapa encontrados no cache. Conferindo no auxiliar.");
+            return found;
+        }
+
+        var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
+        VerifyEngine(engine);
+        var runner = Path.Combine(engine, "Runner", "MasterDeploy.StorageLab.exe");
+        var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
+        if (cached is null)
+        {
+            var prepared = await RunCoreAsync(source, geometry, false, progress, token, engine).ConfigureAwait(false);
+            if (prepared is not { State: "Preparação concluída", PreparedImage: { } image })
+            {
+                token.ThrowIfCancellationRequested();
+                throw new IOException(prepared.Error ?? "Não foi possível preparar a imagem.");
+            }
+            // Keep incomplete exports out of prepared-image directories and publish the seal last.
+            var output = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
+            await ExecuteAsync(runner, output, ["materialize-raw", qemu, image, output], progress, token).ConfigureAwait(false);
+            cached = ReadArtifacts(output, source, geometry) ?? throw new IOException("O motor não entregou o RAW selado.");
+        }
+
+        progress.Report("Gerando o mapa de blocos do RAW…");
+        var directory = Path.GetDirectoryName(cached.Raw)!;
+        string temporary = Path.Combine(directory, $".map-{Guid.NewGuid():N}.json");
+        try
+        {
+            await ExecuteAsync(runner, directory, ["sparse-seal", cached.Raw, cached.Seal.Sha256, temporary],
+                progress, token).ConfigureAwait(false);
+            if (File.Exists(cached.Map))
+                RequireLocalEntry(cached.Map);
+            File.Move(temporary, cached.Map, overwrite: true);
+        }
+        finally { File.Delete(temporary); }
+        return ReadArtifacts(directory, source, geometry) is { HasMap: true } complete
+            ? complete : throw new IOException("O motor não entregou o mapa compatível.");
+    }
+
+    internal static DeploymentArtifacts? FindArtifacts(string root, DeploymentSource source, DiskGeometry geometry,
+        CancellationToken token)
+    {
+        if (!Directory.Exists(root))
+            return null;
+        RequireLocalEntry(root);
+        DeploymentArtifacts? withoutMap = null;
+        foreach (var session in Directory.EnumerateDirectories(root).OrderByDescending(Directory.GetLastWriteTimeUtc))
+        {
+            token.ThrowIfCancellationRequested();
+            if (File.GetAttributes(session).HasFlag(FileAttributes.ReparsePoint))
+                continue;
+            foreach (var folder in Directory.EnumerateDirectories(session, "run-*").Prepend(session))
+            {
+                if (ReadArtifacts(folder, source, geometry) is not { } artifacts)
+                    continue;
+                if (artifacts.HasMap)
+                    return artifacts;
+                withoutMap ??= artifacts;
+            }
+        }
+        return withoutMap;
+    }
+
+    private static DeploymentArtifacts? ReadArtifacts(string folder, DeploymentSource source, DiskGeometry geometry)
+    {
+        string raw = Path.Combine(folder, "sectors.raw");
+        string metadata = Path.ChangeExtension(raw, ".json");
+        string map = Path.Combine(folder, "sectors.map.json");
+        if (!File.Exists(raw) || !File.Exists(metadata))
+            return null;
+        try
+        {
+            RequireLocalEntry(folder);
+            RequireLocalEntry(raw);
+            RequireLocalEntry(metadata);
+            using var sealFile = File.OpenRead(metadata);
+            if (sealFile.Length is <= 0 or > 16384)
+                return null;
+            var seal = JsonSerializer.Deserialize<SectorImageSeal>(sealFile, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (seal is null || new FileInfo(raw).Length != geometry.Bytes)
+                return null;
+            seal.Validate(source, geometry, seal.ImageSha256);
+            return new(raw, map, seal, IsCompatibleMap(map, seal, geometry));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsCompatibleMap(string path, SectorImageSeal seal, DiskGeometry geometry)
+    {
+        if (!File.Exists(path))
+            return false;
+        RequireLocalEntry(path);
+        try
+        {
+            using var file = File.OpenRead(path);
+            if (file.Length is <= 0 or > (32 << 20))
+                return false;
+            var manifest = JsonSerializer.Deserialize<SparseCloneSeal>(file);
+            if (manifest is null || manifest.Bytes != geometry.Bytes ||
+                !seal.Sha256.Equals(manifest.RawSha256, StringComparison.OrdinalIgnoreCase))
+                return false;
+            SectorTransfer.ValidateSparseSeal(manifest, geometry.LogicalSector);
+            return true;
+        }
+        catch (Exception error) when (error is JsonException or InvalidDataException) { return false; }
+    }
 
     internal static void RecoverInterrupted(string? runRoot = null)
     {
@@ -45,11 +162,16 @@ internal static class ImagePreparationClient
     internal static async Task<ImagePreparation> RunAsync(DeploymentSource source, DiskGeometry geometry, bool validateClone,
         IProgress<string> progress, CancellationToken token)
     {
-        var spec = new LegacyImageSpec(geometry, source.Edition.Index, source.Sha256);
-        spec.Validate();
-
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
         VerifyEngine(engine);
+        return await RunCoreAsync(source, geometry, validateClone, progress, token, engine).ConfigureAwait(false);
+    }
+
+    private static async Task<ImagePreparation> RunCoreAsync(DeploymentSource source, DiskGeometry geometry, bool validateClone,
+        IProgress<string> progress, CancellationToken token, string engine)
+    {
+        var spec = new LegacyImageSpec(geometry, source.Edition.Index, source.Sha256);
+        spec.Validate();
         var runner = Path.Combine(engine, "Runner", "MasterDeploy.StorageLab.exe");
         var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
         Directory.CreateDirectory(RunRoot);

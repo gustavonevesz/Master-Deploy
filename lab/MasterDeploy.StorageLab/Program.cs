@@ -86,6 +86,9 @@ internal static class Program
                 case ["materialize-raw", var qemu, var run]:
                     LabHost.MaterializeRawAsync(qemu, run).GetAwaiter().GetResult();
                     return 0;
+                case ["materialize-raw", var rawQemu, var rawRun, var rawOutput]:
+                    LabHost.MaterializeRawAsync(rawQemu, rawRun, rawOutput).GetAwaiter().GetResult();
+                    return 0;
                 case ["boot" or "boot-whpx", var qemu, var run]:
                     LabHost.BootAsync(qemu, run, useWhpx: args[0] == "boot-whpx").GetAwaiter().GetResult();
                     return 0;

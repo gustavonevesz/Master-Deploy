@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -80,6 +81,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     ];
     public string[] Modes { get; } = ["Instalação direta", "Mídia instaladora"];
     public string[] Firmwares { get; } = ["UEFI", "Legacy"];
+    public string[] DeploymentProfiles { get; } = ["Windows básico", "Master Health"];
+    public string DeploymentProfile { get => field; set { field = value; Changed(); } } = "Windows básico";
 
     public string Mode { get => field; set { field = value; Changed(); } } = "Instalação direta";
     public string Firmware { get => field; set { field = value; Changed(); } } = "UEFI";
@@ -104,14 +107,16 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public bool IsSimulating => running is not null;
     public bool CanConfigure => !IsSimulating && checkingPhysical is null;
     public bool IsBusyOperation => !CanConfigure;
-    public bool IsPhysicalProfile => Mode == Modes[0] && Firmware == Firmwares[1] && IsoImages.WindowsVersion == 10;
+    public bool IsPhysicalProfile => Mode == Modes[0] && Firmware == Firmwares[1] &&
+        DeploymentProfile == DeploymentProfiles[0];
+    public string PhysicalElapsed { get; private set; } = "";
+    public bool IsPhysicalTransferRunning { get; private set; }
     public string PhysicalStatus { get; private set; } = "";
     public ICommand CheckPhysical { get; }
     public ICommand PrepareImage { get; }
     public ICommand CreatePhysical { get; }
     public ICommand VerifyPhysical { get; }
     public bool ValidateVirtualClone { get; set; }
-    public bool UseIntelligentClone { get; set; }
     public string ImagePreparationStatus { get; private set; } = "";
     public string PreparedSourceDescription { get; private set; } = "";
     public ICommand CheckAsAdministrator { get; }
@@ -421,65 +426,56 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         if (!CanCheckPhysical() || SelectedDevice is not { Disk: var disk } || IsoImages.Selected is not { } iso)
             return;
         var receipt = verify ? completedWrite : null;
-        string? manifestPath = null;
-        string rawPath;
-        if (receipt is { } previous)
-            rawPath = previous.RawPath;
-        else
-        {
-            var picker = new OpenFileDialog
-            {
-                Title = "Selecionar imagem RAW já preparada e selada",
-                Filter = "Imagem de setores RAW (*.raw)|*.raw",
-                CheckFileExists = true
-            };
-            if (picker.ShowDialog() != true)
-                return;
-            rawPath = picker.FileName;
-            if (UseIntelligentClone)
-            {
-                var manifestPicker = new OpenFileDialog
-                {
-                    Title = "Selecionar o mapa selado do RAW",
-                    Filter = "Mapa selado (*.json)|*.json",
-                    CheckFileExists = true
-                };
-                if (manifestPicker.ShowDialog() != true)
-                    return;
-                manifestPath = manifestPicker.FileName;
-            }
-        }
+        var elapsed = Stopwatch.StartNew();
+        var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += (_, _) => UpdateElapsed();
+        UpdateElapsed();
+        clock.Start();
+        IsPhysicalTransferRunning = true;
+        Changed(nameof(IsPhysicalTransferRunning));
+        if (!verify)
+            completedWrite = null;
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         checkingPhysical = cancellation;
         Changed(nameof(CanConfigure));
         Changed(nameof(IsBusyOperation));
         var revision = storageSession.NotificationRevision;
+        var preparationProgress = new Progress<string>(SetPhysicalStatus);
+        var physicalProgress = new Progress<PhysicalOperationFrame>(frame => SetPhysicalStatus(frame.Message));
         try
         {
-            SetPhysicalStatus("Validando a ISO e a seleção do SSD…");
+            SetPhysicalStatus("Identificando a edição e conferindo a ISO…");
             var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            var artifacts = receipt is null
+                ? await Task.Run(async () =>
+                {
+                    var geometry = StorageVolumes.ObserveGeometry(disk);
+                    geometry.ValidateLegacy();
+                    return await ImagePreparationClient.ResolveArtifactsAsync(source, geometry, preparationProgress, cancellation.Token);
+                }, cancellation.Token)
+                : null;
             if (revision != storageSession.NotificationRevision)
                 throw new IOException("O Windows registrou uma mudança de disco. Selecione o SSD novamente.");
             var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow);
+            string rawPath = artifacts?.Raw ?? receipt!.Value.RawPath;
             SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
                 "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
-            var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge, manifestPath),
-                verify ? null : Confirm, cancellation.Token);
+            var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge, artifacts?.Map),
+                verify ? null : Confirm, cancellation.Token, physicalProgress);
             if (result is { Status: "Gravado", Challenge: { } challenge })
                 completedWrite = (rawPath, challenge);
-            SetPhysicalStatus(result.Message);
+            SetPhysicalStatus(result.Status is "Gravado" or "Verificado"
+                ? $"{result.Message} Pode ejetar o SSD pelo Windows." : result.Message);
 
             Task<bool> Confirm(PhysicalWriteChallenge challenge) =>
                 System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     if (revision != storageSession.NotificationRevision || cancellation.IsCancellationRequested ||
                         challenge.Operation != plan.Id || challenge.Geometry.Bytes != disk.Size ||
-                        (manifestPath is not null) != (challenge.SparseManifestSha256 is not null))
+                        artifacts is null || challenge.Seal != artifacts.Seal || challenge.SparseManifestSha256 is null)
                         return false;
-                    string strategy = challenge.SparseManifestSha256 is { } digest
-                        ? $"Clonagem inteligente · SHA-256 do mapa: {digest}"
-                        : "Clonagem integral · gravação de todos os setores";
+                    string strategy = $"{source.Edition.Name} x64 · Legacy/MBR · Windows básico";
                     var description = $"SSD externo: {disk.Model} · {challenge.Geometry.Bytes:N0} bytes\n" +
                         $"Identidade: {challenge.Identity.Source} · final da série ou WWN {challenge.Identity.SerialSuffix}\n" +
                         $"Identificador da sessão: {challenge.Identity.Key[..12]}\n" +
@@ -503,9 +499,20 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         }
         finally
         {
+            clock.Stop();
+            elapsed.Stop();
+            UpdateElapsed();
+            IsPhysicalTransferRunning = false;
             checkingPhysical = null;
+            Changed(nameof(IsPhysicalTransferRunning));
             Changed(nameof(CanConfigure));
             Changed(nameof(IsBusyOperation));
+        }
+
+        void UpdateElapsed()
+        {
+            PhysicalElapsed = $"Tempo decorrido · {elapsed.Elapsed:hh\\:mm\\:ss}";
+            Changed(nameof(PhysicalElapsed));
         }
     }
 
@@ -624,7 +631,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     private void Changed([CallerMemberName] string? property = null)
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
-        if (property is nameof(Firmware) or nameof(Mode))
+        if (property is nameof(Firmware) or nameof(Mode) or nameof(DeploymentProfile))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsPhysicalProfile)));
         CommandManager.InvalidateRequerySuggested();
     }

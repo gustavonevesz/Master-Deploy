@@ -15,7 +15,7 @@
 
 ## Roadmap de implantação
 
-1. 0.1.16 · WinRE Legacy aprovado em VM. Modo inteligente integrado à sessão física candidata, com validação virtual do diário e limpeza seletiva. Homologar as faixas descartáveis do KingFast com autorização própria antes da primeira implantação completa.
+1. 0.1.16 · WinRE Legacy aprovado em VM e limpeza seletiva aprovada em faixa física. Criar SSD resolve e reaproveita os artefatos do Windows básico Legacy. A entrega depende da primeira clonagem completa, releitura após reconexão e boot físico até a configuração inicial.
 2. UEFI/GPT · Validar como etapa separada depois do aceite de Legacy.
 3. Provisionamento · Oferecer Windows Clean e Master Health Corporate. O corporativo terá modos Estoque, com imagem generalizada, e Personalizado, com dados individuais fornecidos antecipadamente quando disponíveis. Ambos compartilham o motor. A identidade visual prevê fundo verde naval e logotipo branco Master Health.
 4. Master Deploy Setup · No destino, configurar patrimônio, nome, setor, IPv4/máscara/gateway/DNS, contas locais, Thunderbird, Nextcloud e os demais itens da especificação corporativa. O fluxo é idempotente, retoma após reinicialização e registra o que está pendente e concluído.

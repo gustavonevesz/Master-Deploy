@@ -10,8 +10,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Não foi possível identificar o commit.' }
     $desktop = 'src/MasterDeploy.Desktop/MasterDeploy.Desktop.csproj'
     $auxiliary = 'src/MasterDeploy.Executor/MasterDeploy.Executor.csproj'
-    $version = ([xml](Get-Content -LiteralPath $desktop -Raw)).Project.PropertyGroup.Version
-    if ($version -ne ([xml](Get-Content -LiteralPath $auxiliary -Raw)).Project.PropertyGroup.Version) {
+    $version = ([xml](Get-Content -LiteralPath $desktop -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+    $helperVersion = ([xml](Get-Content -LiteralPath $auxiliary -Raw)).SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+    if (!$version -or $version -ne $helperVersion) {
         throw 'O desktop e o auxiliar precisam ter a mesma versão.'
     }
     $build = "$version-$($commit.Substring(0,12))"

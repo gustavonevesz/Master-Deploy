@@ -4,13 +4,14 @@ using System.Text.Json;
 using DiscUtils;
 using DiscUtils.Fat;
 using MasterDeploy.Application;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.StorageLab;
 
 internal static partial class LabHost
 {
     internal static async Task<string> RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
-        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null, LegacyImageSpec? legacy = null, bool useWhpx = false,
+        bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null, DeploymentImageSpec? legacy = null, bool useWhpx = false,
         AdaptationSource? adaptation = null)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
@@ -49,7 +50,7 @@ internal static partial class LabHost
         if (clone is not null)
             guestCommand = $"{(clone.Swap ? "guest-clone-swap" : "guest-clone")} {capacity}";
         if (legacy is not null)
-            guestCommand = $"guest-legacy {legacy.ImageIndex} {capacity}";
+            guestCommand = $"guest-{(legacy.BootFirmware == Firmware.Uefi ? "uefi" : "legacy")} {legacy.ImageIndex} {capacity}";
         if (adaptation is not null)
             guestCommand = $"guest-adapt {adaptation.Plan.Master.Bytes} {capacity}";
         Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage,
@@ -186,8 +187,16 @@ internal static partial class LabHost
         {
             try
             {
-                Console.WriteLine("MD|stage|Validando layout MBR e setores de boot");
-                await VerifyLegacyLayoutAsync(emulator, targetDisk, legacy, run);
+                if (legacy.BootFirmware == Firmware.Uefi)
+                {
+                    Console.WriteLine("MD|stage|Validando layout GPT");
+                    await VerifyGptLayoutAsync(emulator, targetDisk, legacy, run);
+                }
+                else
+                {
+                    Console.WriteLine("MD|stage|Validando layout MBR e setores de boot");
+                    await VerifyLegacyLayoutAsync(emulator, targetDisk, legacy, run);
+                }
                 layoutVerified = true;
             }
             catch (Exception error)
@@ -216,6 +225,9 @@ internal static partial class LabHost
         string[] markers = adaptation is not null
             ? ["LAB:system-blocked", "DEPLOY:adapt-layout-exit 0", "DEPLOY:bcdboot-exit 0", "DEPLOY:bootsect-exit 0",
                 "DEPLOY:recovery-exit 0", "DEPLOY:recovery-type-exit 0", "DEPLOY:prepared"]
+            : legacy?.BootFirmware == Firmware.Uefi
+                ? ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-exit 0", "DEPLOY:bcdboot-exit 0",
+                    "DEPLOY:bcd-exit 0", "DEPLOY:recovery-exit 0", "DEPLOY:recovery-type-exit 0", "DEPLOY:prepared"]
             : clone is null ? Evidence(deploying, swapDuringApply, copyImage)
             : clone.Swap ? ["LAB:system-blocked", "CLONE:prefix-written", "LAB:clone-interrupted-blocked",
                 "LAB:replacement-blocked", "CLONE:swap-verified"]
@@ -227,7 +239,7 @@ internal static partial class LabHost
         {
             StartedAt = began, FinishedAt = DateTimeOffset.Now,
             Mode = clone is not null ? (clone.Swap ? "clone-swap" : "clone") : copyImage ? "copy-swap" : useWinPeImage ? "smoke"
-                : legacy is not null ? "legacy" : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
+                : legacy is not null ? (legacy.BootFirmware == Firmware.Uefi ? "uefi" : "legacy") : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
             VirtualBytes = usesQcow ? capacity : LabGuest.DiskBytes, LayoutVerified = layoutVerified,
             ImageIndex = imageIndex, IsoSha256 = legacy?.IsoSha256 ?? (deploying ? Hash(iso) : null),
             GoldenSource = adaptation is null ? null : new { adaptation.Sha256, VirtualBytes = adaptation.Plan.Master.Bytes },

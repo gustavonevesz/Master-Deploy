@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using MasterDeploy.Application;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.StorageLab;
 
@@ -14,11 +15,13 @@ internal static partial class LabGuest
     private const string SystemVolume = @"S:\";
     private const string WindowsVolume = @"W:\";
 
-    internal static int Deploy(int imageIndex, bool useWinPeImage = false, long? legacyBytes = null)
+    internal static int Deploy(int imageIndex, bool useWinPeImage = false, long? plannedBytes = null,
+        Firmware firmware = Firmware.Legacy)
     {
         StartGuest();
-        long capacity = legacyBytes ?? DeployDiskBytes;
-        var layout = legacyBytes.HasValue ? PhysicalPlan.PreviewLayout(capacity) : null;
+        long capacity = plannedBytes ?? DeployDiskBytes;
+        var layout = plannedBytes.HasValue ? PhysicalPlan.PreviewLayout(capacity, firmware) : null;
+        bool uefi = firmware == Firmware.Uefi;
         var protectedDisk = Find(ProtectedSerial, TimeSpan.FromSeconds(30));
         CheckBlocked("system", () => RequireTarget(protectedDisk, capacity));
         var target = Find(TargetSerial, TimeSpan.FromSeconds(30));
@@ -38,7 +41,17 @@ internal static partial class LabGuest
         var script = Path.Combine(Path.GetTempPath(), $"mdlab-{Guid.NewGuid():N}.txt");
         try
         {
-            File.WriteAllLines(script, layout is null ?
+            File.WriteAllLines(script, uefi && layout is not null ?
+            [
+                $"select disk {target.Number}", "clean", "convert gpt",
+                $"create partition efi size={layout[0].Size >> 20} offset={layout[0].Offset >> 10}",
+                "format quick fs=fat32 label=SYSTEM", "assign letter=S",
+                $"create partition msr size={layout[1].Size >> 20} offset={layout[1].Offset >> 10}",
+                $"create partition primary size={layout[2].Size >> 20} offset={layout[2].Offset >> 10}",
+                "format quick fs=ntfs label=WINDOWS", "assign letter=W",
+                $"create partition primary size={layout[3].Size >> 20} offset={layout[3].Offset >> 10}",
+                "format quick fs=ntfs label=RECOVERY", "assign letter=R"
+            ] : layout is null ?
             [
                 $"select disk {target.Number}", "clean", "convert mbr", "create partition primary size=550",
                 "format quick fs=ntfs label=LAB_SYSTEM", "active", "assign letter=S",
@@ -91,25 +104,35 @@ internal static partial class LabGuest
                 VerifyVolumes);
         }
         RunTool("bcdboot", SystemTool("bcdboot.exe"),
-            [Path.Combine(WindowsVolume, "Windows"), "/s", "S:", "/f", "BIOS", "/v"]);
-        VerifyVolumes();
-        var bootsect = Path.Combine(Path.GetPathRoot(media)!, "boot", "bootsect.exe");
-        RunTool("bootsect", bootsect, ["/nt60", "S:", "/mbr"]);
-        VerifyVolumes();
-        RunTool("bcd", SystemTool("bcdedit.exe"), ["/store", @"S:\Boot\BCD", "/enum"]);
+            [Path.Combine(WindowsVolume, "Windows"), "/s", "S:", "/f", uefi ? "UEFI" : "BIOS", "/v"], VerifyVolumes);
+        if (!uefi)
+        {
+            var bootsect = Path.Combine(Path.GetPathRoot(media)!, "boot", "bootsect.exe");
+            RunTool("bootsect", bootsect, ["/nt60", "S:", "/mbr"], VerifyVolumes);
+        }
+        var bcd = uefi ? @"S:\EFI\Microsoft\Boot\BCD" : @"S:\Boot\BCD";
+        RunTool("bcd", SystemTool("bcdedit.exe"), ["/store", bcd, "/enum"], VerifyVolumes);
         if (layout is not null)
         {
-            if (new[] { SystemVolume, WindowsVolume, @"R:\" }.Any(root => new DriveInfo(root).DriveFormat != "NTFS"))
-                throw new IOException("O convidado não confirmou NTFS nas três partições do plano.");
-            if (!File.Exists(@"S:\bootmgr") || !File.Exists(@"S:\Boot\BCD") || !File.Exists(@"W:\Windows\System32\winload.exe"))
-                throw new IOException("A implantação não contém bootmgr, BCD e winload.exe.");
-            ConfigureRecovery(target, script, VerifyVolumes);
+            if (new DriveInfo(SystemVolume).DriveFormat != (uefi ? "FAT32" : "NTFS") ||
+                new[] { WindowsVolume, @"R:\" }.Any(root => new DriveInfo(root).DriveFormat != "NTFS"))
+                throw new IOException("O convidado não confirmou os sistemas de arquivos esperados.");
+            if (uefi && !File.Exists(@"S:\EFI\Boot\bootx64.efi"))
+            {
+                VerifyVolumes();
+                Directory.CreateDirectory(@"S:\EFI\Boot");
+                File.Copy(@"S:\EFI\Microsoft\Boot\bootmgfw.efi", @"S:\EFI\Boot\bootx64.efi");
+            }
+            if (!File.Exists(uefi ? @"S:\EFI\Boot\bootx64.efi" : @"S:\bootmgr") || !File.Exists(bcd) ||
+                !File.Exists(uefi ? @"W:\Windows\System32\winload.efi" : @"W:\Windows\System32\winload.exe"))
+                throw new IOException("A implantação não contém os arquivos de boot esperados.");
+            ConfigureRecovery(target, script, VerifyVolumes, uefi);
         }
         WriteLog("DEPLOY:prepared");
         return 0;
     }
 
-    private static void ConfigureRecovery(DiskIdentity target, string script, Action verifyVolumes)
+    private static void ConfigureRecovery(DiskIdentity target, string script, Action verifyVolumes, bool uefi = false)
     {
         const string winre = @"W:\Windows\System32\Recovery\Winre.wim";
         const string recovery = @"R:\Recovery\WindowsRE";
@@ -134,7 +157,10 @@ internal static partial class LabGuest
         }
         try
         {
-            File.WriteAllLines(script, [$"select disk {target.Number}", "select partition 3", "remove letter=R", "set id=27"]);
+            File.WriteAllLines(script, uefi ?
+                [$"select disk {target.Number}", "select partition 4", "remove letter=R",
+                    "set id=de94bba4-06d1-4d40-a16a-bfd50179d6ac", "gpt attributes=0x8000000000000001"] :
+                [$"select disk {target.Number}", "select partition 3", "remove letter=R", "set id=27"]);
             verifyVolumes();
             RunTool("recovery-type", SystemTool("diskpart.exe"), ["/s", script]);
         }

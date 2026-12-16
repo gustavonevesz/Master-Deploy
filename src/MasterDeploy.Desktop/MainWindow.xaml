@@ -150,7 +150,7 @@
             <Label Content="Perfil" Target="{Binding ElementName=DeploymentProfilePicker}" Padding="0,8,0,6" FontWeight="SemiBold" />
             <ComboBox x:Name="DeploymentProfilePicker" ItemsSource="{Binding DeploymentProfiles}"
                       SelectedItem="{Binding DeploymentProfile, Mode=TwoWay}" HorizontalAlignment="Left" />
-            <TextBlock Text="Disponível nesta versão · Windows 10 Pro x64, básico, Legacy/MBR."
+            <TextBlock Text="Windows 10 Pro x64 · Windows básico · Legacy/MBR ou UEFI/GPT."
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
           </StackPanel>
         </Border>

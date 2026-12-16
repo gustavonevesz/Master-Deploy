@@ -11,7 +11,8 @@ namespace MasterDeploy.Windows;
 
 public sealed record StoragePathEvidence(string Role, int[] Disks, string? Issue);
 public sealed record StorageInterfaceEvidence(int ExpectedDisk, int? ObservedDisk, string? Issue);
-public sealed record TargetVolumeEvidence(int PartitionNumber, int[] Disks, string? Issue, string? GuidPath = null);
+public sealed record TargetVolumeEvidence(int PartitionNumber, int[] Disks, string? Issue, string? GuidPath = null,
+    bool MicrosoftReserved = false);
 public sealed record TargetVolumeObservation(IReadOnlyList<TargetVolumeEvidence> Volumes, string? Issue);
 
 public static class StorageVolumes
@@ -156,6 +157,10 @@ public static class StorageVolumes
     {
         var names = paths.Where(path => path.StartsWith(VolumePrefix, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (Guid.TryParse(partition.GptType, out var type) && type == new Guid("e3c9e316-0b5c-4db8-817d-f92df00215ae"))
+            return paths.Length == 0 && string.IsNullOrEmpty(partition.Letter)
+                ? new(partition.Number, [disk], null, MicrosoftReserved: true)
+                : new(partition.Number, [], "A partição MSR apresenta ponto de montagem inesperado.");
         if (names.Length != 1 || names[0].Length != VolumePrefix.Length + 38 ||
             !names[0].EndsWith(@"}\", StringComparison.Ordinal) ||
             !Guid.TryParseExact(names[0].AsSpan(VolumePrefix.Length, names[0].Length - VolumePrefix.Length - 2), "D", out _))

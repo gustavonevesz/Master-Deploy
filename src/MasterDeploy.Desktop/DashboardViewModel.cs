@@ -68,7 +68,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         CheckPhysical = new ActionCommand(() => CheckPhysicalAsync(false), CanCheckPhysical);
         PrepareImage = new ActionCommand(PrepareImageAsync, CanCheckPhysical);
         CreatePhysical = new ActionCommand(() => RunPhysicalArtifactAsync(false), CanCheckPhysical);
-        VerifyPhysical = new ActionCommand(() => RunPhysicalArtifactAsync(true), () => completedWrite is not null && CanCheckPhysical());
+        VerifyPhysical = new ActionCommand(() => RunPhysicalArtifactAsync(true),
+            () => completedWrite is { } receipt && receipt.Challenge.Seal.BootFirmware == SelectedFirmware && CanCheckPhysical());
         CheckAsAdministrator = new ActionCommand(() => CheckPhysicalAsync(true), CanCheckPhysical);
         Cancel = new ActionCommand(() => (running ?? checkingPhysical)?.Cancel(), () => !CanConfigure);
         ReloadHistory();
@@ -107,8 +108,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public bool IsSimulating => running is not null;
     public bool CanConfigure => !IsSimulating && checkingPhysical is null;
     public bool IsBusyOperation => !CanConfigure;
-    public bool IsPhysicalProfile => Mode == Modes[0] && Firmware == Firmwares[1] &&
+    public bool IsPhysicalProfile => Mode == Modes[0] && Firmwares.Contains(Firmware) &&
         DeploymentProfile == DeploymentProfiles[0];
+    private Domain.Firmware SelectedFirmware => Firmware == Firmwares[0] ? Domain.Firmware.Uefi : Domain.Firmware.Legacy;
     public string PhysicalElapsed { get; private set; } = "";
     public bool IsPhysicalTransferRunning { get; private set; }
     public string PhysicalStatus { get; private set; } = "";
@@ -387,14 +389,15 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             if (preflight.IdentificationIssues.Count != 0)
                 throw new InvalidOperationException(string.Join(" ", preflight.IdentificationIssues));
             var geometry = await Task.Run(() => StorageVolumes.ObserveGeometry(disk), cancellation.Token);
-            geometry.ValidateLegacy();
-            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            var firmware = SelectedFirmware;
+            geometry.Validate(firmware);
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token, firmware: firmware), cancellation.Token);
             if (revision != storageSession.NotificationRevision)
                 throw new InvalidOperationException("O inventário mudou. Selecione novamente o SSD para gerar a imagem.");
             PreparedSourceDescription = $"{source.Edition.Name} x64 · índice {source.Edition.Index} · {disk.Capacity}";
             Changed(nameof(PreparedSourceDescription));
             var progress = new Progress<string>(SetImageStatus);
-            imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token), cancellation.Token);
+            imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token, firmware), cancellation.Token);
             SetImageStatus(imagePreparation.Error is { } failure
                 ? $"{imagePreparation.State}. {failure}"
                 : imagePreparation.Adapted
@@ -445,20 +448,21 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         var physicalProgress = new Progress<PhysicalOperationFrame>(frame => SetPhysicalStatus(frame.Message));
         try
         {
+            var firmware = SelectedFirmware;
             SetPhysicalStatus("Identificando a edição da ISO…");
             var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token,
-                iso.Entry.LastInspection), cancellation.Token);
+                iso.Entry.LastInspection, firmware), cancellation.Token);
             var artifacts = receipt is null
                 ? await Task.Run(async () =>
                 {
                     var geometry = StorageVolumes.ObserveGeometry(disk);
-                    geometry.ValidateLegacy();
-                    return await ImagePreparationClient.ResolveArtifactsAsync(source, geometry, preparationProgress, cancellation.Token);
+                    geometry.Validate(firmware);
+                    return await ImagePreparationClient.ResolveArtifactsAsync(source, geometry, preparationProgress, cancellation.Token, firmware);
                 }, cancellation.Token)
                 : null;
             if (revision != storageSession.NotificationRevision)
                 throw new IOException("O Windows registrou uma mudança de disco. Selecione o SSD novamente.");
-            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow);
+            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow, firmware);
             string rawPath = artifacts?.Raw ?? receipt!.Value.RawPath;
             SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
                 "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
@@ -476,7 +480,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                         challenge.Operation != plan.Id || challenge.Geometry.Bytes != disk.Size ||
                         artifacts is null || challenge.Seal != artifacts.Seal || challenge.SparseManifestSha256 is null)
                         return false;
-                    string strategy = $"{source.Edition.Name} x64 · Legacy/MBR · Windows básico";
+                    string firmwareLabel = firmware == Domain.Firmware.Uefi ? "UEFI/GPT" : "Legacy/MBR";
+                    string strategy = $"{source.Edition.Name} x64 · {firmwareLabel} · Windows básico";
                     var description = $"SSD externo: {disk.Model} · {challenge.Geometry.Bytes:N0} bytes\n" +
                         $"Identidade: {challenge.Identity.Source} · final da série ou WWN {challenge.Identity.SerialSuffix}\n" +
                         $"Identificador da sessão: {challenge.Identity.Key[..12]}\n" +
@@ -535,9 +540,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         try
         {
             SetPhysicalStatus("Lendo a edição e calculando o SHA-256 da ISO…");
-            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            var firmware = SelectedFirmware;
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token, firmware: firmware), cancellation.Token);
             inspectedSource = source;
-            physicalLayout = PhysicalPlan.PreviewLayout(disk.Size);
+            physicalLayout = PhysicalPlan.PreviewLayout(disk.Size, firmware);
             var edition = $"{source.Edition.Name}, x64, índice {source.Edition.Index}";
             SetPhysicalStatus($"{edition}. Conferindo a identidade e os volumes do SSD…");
             var check = await Task.Run(() => PhysicalPreflightReader.ReadAsync(disk, source.Path, cancellation.Token), cancellation.Token);
@@ -549,7 +555,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             if (administrator && check.IdentificationIssues.Count == 0)
             {
                 SetPhysicalStatus($"{edition}. Aguardando a revalidação administrativa em leitura…");
-                var elevatedCheck = await PhysicalProtocol.RequestAsync(new(id, disk, source, DateTimeOffset.UtcNow), cancellation.Token);
+                var elevatedCheck = await PhysicalProtocol.RequestAsync(new(id, disk, source, DateTimeOffset.UtcNow, firmware), cancellation.Token);
                 physicalCheck = elevatedCheck with { Preflight = elevatedCheck.Preflight ?? check };
                 if (storageSession.NotificationRevision != revision)
                     throw new InvalidOperationException("O inventário mudou durante a revalidação administrativa.");

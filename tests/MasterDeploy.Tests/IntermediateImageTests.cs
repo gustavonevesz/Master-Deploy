@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using MasterDeploy.Application;
 using MasterDeploy.Desktop;
+using MasterDeploy.Domain;
 using MasterDeploy.Windows;
 using Xunit;
 
@@ -21,11 +22,46 @@ public sealed class IntermediateImageTests
     public void BlocksUnqualifiedGeometry(int logical, int physical, int offset) =>
         Assert.Throws<InvalidDataException>(() => (Geometry with { LogicalSector = logical, PhysicalSector = physical, AlignmentOffset = offset }).ValidateLegacy());
 
+    [Theory]
+    [InlineData(120034123776L)]
+    [InlineData(240000000000L)]
+    [InlineData(1000000000000L)]
+    public void GptPlanContainsAlignedPartitionsAndRoomForBackup(long bytes)
+    {
+        var geometry = Geometry with { Bytes = bytes };
+        var plan = new DeploymentImageSpec(geometry, Source.Edition.Index, Source.Sha256, Firmware.Uefi);
+        plan.Validate();
+        var parts = plan.Layout;
+        Assert.Equal(new[] { "EFI", "MSR", "Windows", "Recuperação" }, parts.Select(part => part.Role));
+        Assert.Equal(260L << 20, parts[0].Size);
+        Assert.Equal(16L << 20, parts[1].Size);
+        Assert.Equal("FAT32", parts[0].FileSystem);
+        Assert.All(parts, part => Assert.Equal(0, part.Offset % (1 << 20)));
+        for (int index = 1; index < parts.Count; index++)
+            Assert.Equal(parts[index - 1].Offset + parts[index - 1].Size, parts[index].Offset);
+        Assert.True(parts[^1].Offset + parts[^1].Size <= bytes - (1 << 20));
+    }
+
+    [Fact]
+    public void LegacyRawSealCannotAuthorizeGptAndOldJsonDefaultsToLegacy()
+    {
+        var seal = new SectorImageSeal(Geometry.Bytes, new string('B', 64), new string('C', 64),
+            Source.Sha256, Source.Edition.Index, "raw");
+        var oldFormat = JsonSerializer.SerializeToNode(seal)!.AsObject();
+        oldFormat.Remove(nameof(SectorImageSeal.BootFirmware));
+        var restored = oldFormat.Deserialize<SectorImageSeal>()!;
+        Assert.Equal(Firmware.Legacy, restored.BootFirmware);
+        Assert.Throws<InvalidDataException>(() => restored.Validate(Source, Geometry, restored.ImageSha256, Firmware.Uefi));
+        var uefi = seal with { BootFirmware = Firmware.Uefi };
+        uefi.Validate(Source, Geometry, uefi.ImageSha256, Firmware.Uefi);
+        Assert.Throws<InvalidDataException>(() => uefi.Validate(Source, Geometry, uefi.ImageSha256));
+    }
+
     [Fact]
     public void RequiresCapacityAndTemporarySpace()
     {
         Assert.Throws<InvalidOperationException>(() => (Geometry with { Bytes = 32L << 30 }).ValidateLegacy());
-        var required = LegacyImageSpec.RequiredTemporaryBytes(Source.Bytes, true);
+        var required = DeploymentImageSpec.RequiredTemporaryBytes(Source.Bytes, true);
         Assert.Throws<IOException>(() => ImagePreparationClient.ValidateFreeSpace(required - 1, Source.Bytes, true));
         ImagePreparationClient.ValidateFreeSpace(required, Source.Bytes, true);
     }
@@ -137,7 +173,7 @@ public sealed class IntermediateImageTests
         var root = Directory.CreateTempSubdirectory("md-workflow-");
         try
         {
-            var spec = new LegacyImageSpec(Geometry, Source.Edition.Index, Source.Sha256);
+            var spec = new DeploymentImageSpec(Geometry, Source.Edition.Index, Source.Sha256);
             var commands = new List<string>();
             var output = await ImagePreparationClient.RunWorkflowAsync(Source, spec, true, "fake-runner", "fake-qemu",
                 root.FullName, true, (_, _, args, _, _) =>
@@ -227,7 +263,7 @@ public sealed class IntermediateImageTests
         string? path = null;
         try
         {
-            var spec = new LegacyImageSpec(Geometry, Source.Edition.Index, Source.Sha256);
+            var spec = new DeploymentImageSpec(Geometry, Source.Edition.Index, Source.Sha256);
             var owner = cache.CreateSubdirectory("owner");
             var prepared = owner.CreateSubdirectory("run-image");
             var current = cache.CreateSubdirectory("current");
@@ -336,7 +372,7 @@ public sealed class IntermediateImageTests
                 Disks = new[] { new { File = "target.qcow2", AfterSha256 = hash } }
             }));
             var run = cache.CreateSubdirectory("destination");
-            var spec = new LegacyImageSpec(destination, Source.Edition.Index, Source.Sha256);
+            var spec = new DeploymentImageSpec(destination, Source.Edition.Index, Source.Sha256);
             var calls = new List<string>();
             int copies = -1;
             var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",

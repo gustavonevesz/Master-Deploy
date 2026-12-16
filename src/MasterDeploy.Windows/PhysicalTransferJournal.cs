@@ -33,7 +33,7 @@ internal sealed class PhysicalWritePermit : IDisposable
         if (Interlocked.Exchange(ref consumed, 1) != 0)
             throw new InvalidOperationException("A autorização de gravação já foi consumida.");
         plan.Validate(approved.Id, now);
-        if (plan.RequestedAt != approved.RequestedAt || plan.Source != approved.Source ||
+        if (plan.RequestedAt != approved.RequestedAt || plan.Source != approved.Source || plan.BootFirmware != approved.BootFirmware ||
             plan.Target.Number != approved.Target.Number || !StoragePolicy.SameDisk(plan.Target, approved.Target) ||
             !partitions.SequenceEqual(plan.Target.Partitions) || geometry != observed || seal != image ||
             observed.Bytes != plan.Target.Size || sparseManifestSha256 != observedManifestSha256)
@@ -42,7 +42,7 @@ internal sealed class PhysicalWritePermit : IDisposable
             plan.Target.IsOffline != false || plan.Target.IsReadOnly != false ||
             !string.Equals(plan.Target.Bus, "USB", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A autorização não pode abranger um disco crítico ou inconclusivo.");
-        image.Validate(plan.Source, observed, seal.ImageSha256);
+        image.Validate(plan.Source, observed, seal.ImageSha256, plan.BootFirmware);
         DemandLiveIdentity();
     }
 

@@ -10,7 +10,7 @@ internal sealed record AdaptationSource(string File, string Sha256, LegacyResize
 internal static partial class LabHost
 {
     internal static async Task AdaptAsync(string emulator, string iso, string artifacts, string master,
-        LegacyImageSpec target, bool whpx)
+        DeploymentImageSpec target, bool whpx)
     {
         target.Validate();
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
@@ -23,7 +23,7 @@ internal static partial class LabHost
             throw new InvalidDataException("O mestre não pertence ao perfil Legacy autorizado.");
         using var media = OpenSequentialRead(RequireLocalFile(iso, ".iso"));
         var volume = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(artifacts))!);
-        if (volume.AvailableFreeSpace < LegacyImageSpec.RequiredTemporaryBytes(media.Length, includeClone: true))
+        if (volume.AvailableFreeSpace < DeploymentImageSpec.RequiredTemporaryBytes(media.Length, includeClone: true))
             throw new IOException("Espaço temporário insuficiente para o overlay e a imagem consolidada.");
         if (!string.Equals(Convert.ToHexString(await SHA256.HashDataAsync(media)), target.IsoSha256, StringComparison.OrdinalIgnoreCase))
             throw new IOException("A ISO do ambiente de adaptação mudou depois da inspeção.");
@@ -42,7 +42,7 @@ internal static partial class LabHost
             adaptation: new(path, hash, layout, lease));
     }
 
-    private static async Task FinishAdaptationAsync(string emulator, string overlay, LegacyImageSpec spec,
+    private static async Task FinishAdaptationAsync(string emulator, string overlay, DeploymentImageSpec spec,
         string run, AdaptationSource master)
     {
         // Resize the virtual container only after the guest has reduced and verified the NTFS partition.
@@ -57,7 +57,7 @@ internal static partial class LabHost
             await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "qcow2", overlay, output]);
             await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "qcow2", overlay, output]);
             using (var standalone = OpenSequentialRead(output))
-                LegacyImageSpec.ValidateStandaloneImage(standalone, spec.Geometry.Bytes);
+                DeploymentImageSpec.ValidateStandaloneImage(standalone, spec.Geometry.Bytes);
             master.Lease.Position = 0;
             if (VerifyBootImage(master.Lease, master.Plan.Master.Bytes) != master.Sha256)
                 throw new IOException("A imagem mestre mudou durante a adaptação.");

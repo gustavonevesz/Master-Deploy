@@ -143,7 +143,7 @@ O KingFast foi liberado para o teste de boot Legacy sem mídia externa, com acei
 
 O operador confirmou que o KingFast inicializou com sucesso no computador de destino. O relato confirma o boot físico. A conclusão do OOBE e a chegada à área de trabalho não foram discriminadas no relato. O SHA-256 divergente após a montagem pelo Windows e a comparação pontual aprovada permanecem nas evidências anteriores.
 
-A publicação de origem `2cb52d2`, com 1.004 componentes, foi instalada em Arquivos de Programas. Os atalhos de Documentos e do Menu Iniciar abriram a versão operacional. O estado habilitado de **Criar SSD** foi confirmado com o KingFast, Windows básico e Legacy, em leitura. O diretório de dados local é compartilhado entre versões, e o pacote 0.1.15 permanece disponível para rollback. O operador confirma o destino e o efeito destrutivo diretamente no aplicativo.
+A publicação de origem `2cb52d2`, com 1.004 componentes, foi instalada em Arquivos de Programas. Os atalhos de Documentos e do Menu Iniciar apontam para a versão operacional, que foi aberta pelo atalho de Documentos. O estado habilitado de **Criar SSD** foi confirmado com o KingFast, Windows básico e Legacy, em leitura. O diretório de dados local é compartilhado entre versões, e o pacote 0.1.15 permanece disponível para rollback. O operador confirma o destino e o efeito destrutivo diretamente no aplicativo.
 
 ### Redução de leituras no fluxo convencional
 

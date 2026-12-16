@@ -10,19 +10,35 @@ public sealed record WindowsEdition(int Index, string Name, string EditionId, in
 
 public sealed record DeploymentSource(string Path, string Sha256, long Bytes, string Image, WindowsEdition Edition);
 
-public sealed record PhysicalPlan(Guid Id, DiskSnapshot Target, DeploymentSource Source, DateTimeOffset RequestedAt)
+public sealed record PhysicalPlan(Guid Id, DiskSnapshot Target, DeploymentSource Source, DateTimeOffset RequestedAt,
+    Firmware BootFirmware = Firmware.Legacy)
 {
     public const long SystemBytes = 500L << 20;
     public const long RecoveryBytes = 2L << 30;
     public const long MinimumDiskBytes = 32L << 30;
 
-    public static IReadOnlyList<PlannedPartition> PreviewLayout(long bytes)
+    public static IReadOnlyList<PlannedPartition> PreviewLayout(long bytes, Firmware firmware = Firmware.Legacy)
     {
         const long alignment = 1L << 20;
         const long maxMbrBytes = 2_000L << 30;
         if (bytes < MinimumDiskBytes + SystemBytes + RecoveryBytes + alignment * 2 || bytes > maxMbrBytes)
             throw new InvalidOperationException("A capacidade é incompatível com o layout MBR deste perfil.");
         long available = bytes / alignment * alignment - alignment * 2;
+        if (firmware == Firmware.Uefi)
+        {
+            const long efi = 260L << 20, msr = 16L << 20;
+            long windowsOffset = alignment + efi + msr;
+            long uefiWindows = available - efi - msr - RecoveryBytes;
+            return
+            [
+                new("EFI", "FAT32", alignment, efi),
+                new("MSR", "", alignment + efi, msr),
+                new("Windows", "NTFS", windowsOffset, uefiWindows),
+                new("Recuperação", "NTFS", windowsOffset + uefiWindows, RecoveryBytes)
+            ];
+        }
+        if (firmware != Firmware.Legacy)
+            throw new InvalidDataException("Firmware inválido.");
         var windowsBytes = available - SystemBytes - RecoveryBytes;
         return
         [
@@ -36,11 +52,11 @@ public sealed record PhysicalPlan(Guid Id, DiskSnapshot Target, DeploymentSource
     {
         if (Id == Guid.Empty || Id != session || RequestedAt > now || now - RequestedAt >= TimeSpan.FromMinutes(5))
             throw new InvalidOperationException("A autorização expirou ou pertence a outra sessão. Revise o plano novamente.");
-        _ = PreviewLayout(Target.Size);
+        _ = PreviewLayout(Target.Size, BootFirmware);
         if (!Source.Edition.IsWindows10ProX64 || Source.Edition.Index <= 0 ||
             Source.Bytes <= 0 || Source.Sha256 is not { Length: 64 } || !Source.Sha256.All(Uri.IsHexDigit) ||
             Source.Image is not (@"sources\install.wim" or @"sources\install.esd"))
-            throw new InvalidOperationException("O plano está fora do perfil Windows 10 Pro x64, Legacy BIOS/MBR.");
+            throw new InvalidOperationException("O plano está fora do perfil Windows 10 Pro x64.");
     }
 
     public static WindowsEdition SelectEdition(IReadOnlyList<WindowsEdition> editions)

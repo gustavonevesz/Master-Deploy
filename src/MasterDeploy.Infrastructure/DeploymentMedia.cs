@@ -6,13 +6,14 @@ using DiscUtils.Iso9660;
 using DiscUtils.Streams;
 using DiscUtils.Udf;
 using MasterDeploy.Application;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.Infrastructure;
 
 public static class DeploymentMedia
 {
     public static async Task<DeploymentSource> InspectAsync(string path, CancellationToken cancellationToken,
-        IsoInspection? cached = null)
+        IsoInspection? cached = null, Firmware firmware = Firmware.Legacy)
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
             !string.Equals(Path.GetExtension(path), ".iso", StringComparison.OrdinalIgnoreCase))
@@ -30,8 +31,14 @@ public static class DeploymentMedia
             throw new InvalidDataException("A ISO não contém um sistema de arquivos reconhecido.");
         disk.Position = 0;
         using DiscFileSystem image = udf ? new UdfReader(disk) : new CDReader(disk, joliet: true);
-        if (!image.FileExists(@"boot\bootsect.exe") || !image.FileExists("setup.exe"))
-            throw new InvalidDataException("A mídia não inclui as ferramentas do instalador para Legacy BIOS.");
+        var requiredBootFile = firmware switch
+        {
+            Firmware.Legacy => @"boot\bootsect.exe",
+            Firmware.Uefi => @"efi\boot\bootx64.efi",
+            _ => throw new InvalidDataException("Firmware inválido.")
+        };
+        if (!image.FileExists(requiredBootFile) || !image.FileExists("setup.exe"))
+            throw new InvalidDataException("A ISO não inclui a inicialização para o firmware escolhido.");
         var payloads = new[] { @"sources\install.wim", @"sources\install.esd" }.Where(image.FileExists).ToArray();
         if (payloads.Length != 1)
             throw new InvalidDataException("É necessário encontrar exatamente um install.wim ou install.esd.");

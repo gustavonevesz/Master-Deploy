@@ -58,7 +58,7 @@ internal static class Program
             {
                 var plan = await PhysicalProtocol.ReadAsync<PhysicalPlan>(pipe, timeout.Token);
                 session.Consume(plan, DateTimeOffset.UtcNow);
-                var media = await DeploymentMedia.InspectAsync(plan.Source.Path, timeout.Token);
+                var media = await DeploymentMedia.InspectAsync(plan.Source.Path, timeout.Token, firmware: plan.BootFirmware);
                 if (media != plan.Source)
                     throw new InvalidDataException("A mídia ou a edição mudou após a confirmação.");
                 var preflight = await PhysicalPreflightReader.ReadAsync(plan.Target, media.Path, timeout.Token, checkRecovery: true);
@@ -69,7 +69,7 @@ internal static class Program
                     try
                     {
                         var geometry = StorageVolumes.ObserveGeometry(plan.Target);
-                        geometry.ValidateLegacy();
+                        geometry.Validate(plan.BootFirmware);
                         using var device = PhysicalSectorWriter.Bind(plan, geometry);
                         result = new(preflight, "IdentidadeNativaConfirmada",
                             $"{device.Identity.Source} · série final {device.Identity.SerialSuffix}. A gravação exige uma nova sessão e autorização explícita.");
@@ -108,7 +108,7 @@ internal static class Program
                 !string.Equals(Path.GetExtension(request.RawPath), ".raw", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Selecione um RAW local já preparado.");
 
-            var media = await DeploymentMedia.InspectAsync(plan.Source.Path, handshake);
+            var media = await DeploymentMedia.InspectAsync(plan.Source.Path, handshake, firmware: plan.BootFirmware);
             if (media != plan.Source)
                 throw new InvalidDataException("A ISO ou a edição mudou desde a seleção.");
             var preflight = await PhysicalPreflightReader.ReadAsync(plan.Target, media.Path, handshake, checkRecovery: true);
@@ -116,7 +116,7 @@ internal static class Program
                 throw new IOException(string.Join(" ", preflight.IdentificationIssues));
             var geometry = StorageVolumes.ObserveGeometry(plan.Target);
             var seal = ReadSeal(request.RawPath);
-            seal.Validate(media, geometry, seal.ImageSha256);
+            seal.Validate(media, geometry, seal.ImageSha256, plan.BootFirmware);
 
             using var operation = PhysicalSectorWriter.OpenOperationLock();
             if (request.Receipt is { } receipt)
@@ -126,7 +126,7 @@ internal static class Program
                 await PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("VerificacaoIniciada", "Conferindo os setores do SSD reconectado."), handshake);
                 peer = CancelWhenPeerLeavesAsync(pipe, lifetime);
                 var digest = await PhysicalSectorWriter.VerifyAfterReconnectAsync(receipt.Identity, plan.Target, geometry,
-                    media.Path, seal.Sha256, lifetime.Token);
+                    media.Path, seal.Sha256, lifetime.Token, plan.BootFirmware);
                 await PhysicalProtocol.WriteAsync(pipe, new PhysicalOperationFrame("Verificado", $"SHA-256 integral confirmado: {digest}."), lifetime.Token);
                 return;
             }

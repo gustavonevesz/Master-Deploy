@@ -26,13 +26,14 @@ internal static partial class LabHost
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
         var mode = data.GetProperty("Mode").GetString();
-        if (mode is not ("deploy" or "smoke" or "clone" or "legacy") || !data.GetProperty("Success").GetBoolean())
+        if (mode is not ("deploy" or "smoke" or "clone" or "legacy" or "uefi") || !data.GetProperty("Success").GetBoolean())
             throw new InvalidOperationException("O boot exige um ensaio smoke, deploy ou clone aprovado.");
 
         var target = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
         using var image = OpenSequentialRead(target);
         long capacity = data.TryGetProperty("VirtualBytes", out var size) ? size.GetInt64() : LabGuest.DeployDiskBytes;
-        _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity);
+        _ = MasterDeploy.Application.PhysicalPlan.PreviewLayout(capacity,
+            mode == "uefi" ? MasterDeploy.Domain.Firmware.Uefi : MasterDeploy.Domain.Firmware.Legacy);
         var imageHash = VerifyBootImage(image, capacity);
         if (!data.GetProperty("Disks").EnumerateArray().Any(disk =>
                 disk.GetProperty("File").GetString() == Path.GetFileName(target) &&
@@ -54,6 +55,7 @@ internal static partial class LabHost
     private static async Task CaptureBootAsync(string emulator, string target, string format, string run, string? mode, bool useWhpx)
     {
         var accelerator = useWhpx ? "whpx" : "tcg,thread=multi";
+        bool uefi = mode == "uefi";
         var evidence = Directory.CreateDirectory(Path.Combine(Path.GetFullPath(run),
             $"boot-{(useWhpx ? "whpx-" : "")}{Guid.NewGuid():N}"));
         var start = new ProcessStartInfo(emulator)
@@ -63,7 +65,7 @@ internal static partial class LabHost
         };
         string[] arguments =
         [
-            "-name", "Master Deploy Boot Lab", "-machine", "pc", "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
+            "-name", "Master Deploy Boot Lab", "-machine", uefi ? "q35" : "pc", "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
             "-nic", "none", "-nodefaults", "-display", "none", "-device", "VGA", "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-snapshot",
             "-drive", $"if=none,format={format},id=boot,file={target.Replace(",", ",,")}",
@@ -71,6 +73,17 @@ internal static partial class LabHost
         ];
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
+        if (uefi)
+        {
+            var share = Path.Combine(Path.GetDirectoryName(emulator)!, "share");
+            var firmware = RequireLocalFile(Path.Combine(share, "edk2-x86_64-code.fd"), ".fd");
+            var template = RequireLocalFile(Path.Combine(share, "edk2-i386-vars.fd"), ".fd");
+            var variables = Path.Combine(evidence.FullName, "uefi-vars.fd");
+            File.Copy(template, variables);
+            foreach (var argument in new[] { "-drive", $"if=pflash,unit=0,format=raw,readonly=on,file={firmware.Replace(",", ",,")}",
+                "-drive", "if=pflash,unit=1,format=raw,file=uefi-vars.fd" })
+                start.ArgumentList.Add(argument);
+        }
 
         using var process = Process.Start(start) ?? throw new IOException("Não foi possível iniciar a VM de boot.");
         var stderr = process.StandardError.ReadToEndAsync();
@@ -157,7 +170,7 @@ internal static partial class LabHost
 
     private static string VerifyBootImage(FileStream image, long capacity)
     {
-        MasterDeploy.Application.LegacyImageSpec.ValidateStandaloneImage(image, capacity);
+        MasterDeploy.Application.DeploymentImageSpec.ValidateStandaloneImage(image, capacity);
         return Convert.ToHexString(SHA256.HashData(image));
     }
 }

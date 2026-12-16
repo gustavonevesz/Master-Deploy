@@ -15,9 +15,9 @@
 
 ## Roadmap de implantação
 
-1. 0.1.16 · WinRE Legacy aprovado em VM e limpeza seletiva aprovada em faixa física. Criar SSD resolve e reaproveita os artefatos do Windows básico Legacy. A entrega depende da primeira clonagem completa, releitura após reconexão e boot físico até a configuração inicial.
-2. UEFI/GPT · Validar como etapa separada depois do aceite de Legacy.
-3. Provisionamento · Oferecer Windows Clean e Master Health Corporate. O corporativo terá modos Estoque, com imagem generalizada, e Personalizado, com dados individuais fornecidos antecipadamente quando disponíveis. Ambos compartilham o motor. A identidade visual prevê fundo verde naval e logotipo branco Master Health.
+1. 0.1.16 · Instalação operacional de Windows básico Legacy, com clonagem completa e boot físico confirmado pelo operador. A divergência da releitura integral e a aprovação pontual permanecem documentadas.
+2. 0.1.17 · A verificação convencional reutiliza as lacunas confirmadas enquanto o mesmo handle está protegido. UEFI/GPT usa o mesmo botão, autorização e executor. O cache distingue firmware, ISO, índice e capacidade. A implantação GPT prepara o layout exato em VM e reaproveita o RAW selado em operações compatíveis.
+3. Provisionamento · Acrescentar Master Health Estoque ao perfil Windows básico. A imagem conterá Windows generalizado com OOBE e será produzida no mesmo ambiente virtual. Antes de habilitar o perfil, incluir o perfil no vínculo do cache e do selo e aprovar a lista de itens adicionais. Configurações e identidades individuais pertencem à primeira execução no computador de destino.
 4. Master Deploy Setup · No destino, configurar patrimônio, nome, setor, IPv4/máscara/gateway/DNS, contas locais, Thunderbird, Nextcloud e os demais itens da especificação corporativa. O fluxo é idempotente, retoma após reinicialização e registra o que está pendente e concluído.
 5. Sentinela · Última etapa corporativa. O pacote pode estar na imagem offline sem identidade ou credenciais clonadas. O registro ocorre após configurar identidade e rede, por contrato técnico versionado em conjunto com o Sentinela. Prever reassociação autenticada que conserve o histórico e evite duplicidades. Os detalhes de transporte e autenticação pertencem à definição conjunta.
 6. Homologação corporativa final · Validar perfis, retomada, auditoria e ciclo de vida em ambiente autorizado.

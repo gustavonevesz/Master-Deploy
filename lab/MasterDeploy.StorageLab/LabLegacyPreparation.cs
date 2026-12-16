@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using MasterDeploy.Application;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.StorageLab;
 
@@ -15,13 +16,15 @@ internal static partial class LabHost
         run = Path.GetDirectoryName(reportPath)!;
         using var report = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
-        if (data.GetProperty("Mode").GetString() != "legacy" || !data.GetProperty("Success").GetBoolean() ||
+        var mode = data.GetProperty("Mode").GetString();
+        if (mode is not ("legacy" or "uefi") || !data.GetProperty("Success").GetBoolean() ||
             !data.GetProperty("LayoutVerified").GetBoolean())
-            throw new InvalidDataException("A exportação exige uma imagem Legacy preparada e verificada.");
+            throw new InvalidDataException("A exportação exige uma imagem preparada e verificada.");
         var source = RequireLocalFile(Path.Combine(run, "target.qcow2"), ".qcow2");
         using var locked = OpenSequentialRead(source);
         long bytes = data.GetProperty("VirtualBytes").GetInt64();
-        _ = PhysicalPlan.PreviewLayout(bytes);
+        var firmware = mode == "uefi" ? Firmware.Uefi : Firmware.Legacy;
+        _ = PhysicalPlan.PreviewLayout(bytes, firmware);
         var hash = VerifyBootImage(locked, bytes);
         if (!data.GetProperty("Disks").EnumerateArray().Any(disk => disk.GetProperty("File").GetString() == "target.qcow2" &&
             disk.GetProperty("AfterSha256").GetString() == hash))
@@ -61,9 +64,11 @@ internal static partial class LabHost
                 throw new InvalidDataException("O RAW exportado tem capacidade diferente da validada.");
             Console.WriteLine("MD|stage|Comparando os setores do RAW com a origem");
             await ImageToolAsync(emulator, ["compare", "-f", "qcow2", "-F", "raw", source, destination]);
+            if (firmware == Firmware.Uefi)
+                DeploymentImageSpec.ValidateGptSignatures(raw, bytes);
             Console.WriteLine("MD|stage|Calculando o SHA-256 dos setores exportados");
             var metadata = new SectorImageSeal(raw.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
-                hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw");
+                hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw", firmware);
             await using (var output = new FileStream(seal, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 createdSeal = true;
@@ -86,7 +91,38 @@ internal static partial class LabHost
     private static extern bool DeviceIoControl(SafeFileHandle file, uint operation, nint input, uint inputBytes,
         nint output, uint outputBytes, out uint returned, nint overlapped);
 
-    private static async Task VerifyLegacyLayoutAsync(string emulator, string disk, LegacyImageSpec spec, string run, bool requireRecoveryType = false)
+    private static async Task VerifyGptLayoutAsync(string emulator, string disk, DeploymentImageSpec spec, string run)
+    {
+        var path = Path.Combine(run, "gpt.bin");
+        await ImageToolAsync(emulator, ["dd", "-f", "qcow2", "-O", "raw", "bs=512", "count=34", $"if={disk}", $"of={path}"]);
+        var data = await File.ReadAllBytesAsync(path);
+        if (data.Length != 34 * 512 || data[450] != 0xee || data[510] != 0x55 || data[511] != 0xaa ||
+            !data.AsSpan(512, 8).SequenceEqual("EFI PART"u8) ||
+            BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(544)) != spec.Geometry.Bytes / 512 - 1 ||
+            BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(584)) != 2 ||
+            BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(592)) != 128 ||
+            BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(596)) != 128)
+            throw new InvalidDataException("Cabeçalhos da imagem GPT divergentes.");
+        Guid[] types =
+        [
+            new("c12a7328-f81f-11d2-ba4b-00a0c93ec93b"), new("e3c9e316-0b5c-4db8-817d-f92df00215ae"),
+            new("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"), new("de94bba4-06d1-4d40-a16a-bfd50179d6ac")
+        ];
+        for (var index = 0; index < types.Length; index++)
+        {
+            var entry = data.AsSpan(1024 + index * 128, 128);
+            var part = spec.Layout[index];
+            if (new Guid(entry[..16]) != types[index] ||
+                BinaryPrimitives.ReadInt64LittleEndian(entry[32..]) != part.Offset / 512 ||
+                BinaryPrimitives.ReadInt64LittleEndian(entry[40..]) != (part.Offset + part.Size) / 512 - 1 ||
+                (index == 3 && BinaryPrimitives.ReadUInt64LittleEndian(entry[48..]) != 0x8000000000000001))
+                throw new InvalidDataException($"A partição GPT {index + 1} diverge do plano.");
+        }
+        if (data.AsSpan(1024 + 4 * 128).ContainsAnyExcept((byte)0))
+            throw new InvalidDataException("A tabela GPT contém entradas adicionais.");
+    }
+
+    private static async Task VerifyLegacyLayoutAsync(string emulator, string disk, DeploymentImageSpec spec, string run, bool requireRecoveryType = false)
     {
         spec.Validate();
         var mbrPath = Path.Combine(run, "mbr.bin");

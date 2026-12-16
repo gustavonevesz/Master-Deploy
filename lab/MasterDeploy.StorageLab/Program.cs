@@ -1,4 +1,5 @@
 using DiscUtils.Iso9660;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.StorageLab;
 
@@ -37,9 +38,10 @@ internal static class Program
                     LabHost.RunCloneAsync(qemu, windowsIso, artifacts, deployment, args[0] == "clone-swap")
                         .GetAwaiter().GetResult();
                     return 0;
-                case ["legacy" or "legacy-whpx", var qemu, var iso, var workspace, var indexText, var bytesText, var hash]
+                case ["legacy" or "legacy-whpx" or "uefi" or "uefi-whpx", var qemu, var iso, var workspace, var indexText, var bytesText, var hash]
                     when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
-                    var spec = new MasterDeploy.Application.LegacyImageSpec(new(selectedBytes, 512, 512, 0), selectedIndex, hash);
+                    var spec = new MasterDeploy.Application.DeploymentImageSpec(new(selectedBytes, 512, 512, 0), selectedIndex, hash,
+                        args[0].StartsWith("uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy);
                     spec.Validate();
                     iso = Path.GetFullPath(iso);
                     using (var source = LabHost.OpenSequentialRead(iso))
@@ -47,7 +49,7 @@ internal static class Program
                         if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) != hash)
                             throw new IOException("A ISO mudou depois da pré-verificação.");
                         LabHost.RunAsync(qemu, iso, workspace, imageIndex: spec.ImageIndex, legacy: spec,
-                            useWhpx: args[0] == "legacy-whpx").GetAwaiter().GetResult();
+                            useWhpx: args[0].EndsWith("-whpx", StringComparison.Ordinal)).GetAwaiter().GetResult();
                     }
                     return 0;
                 case ["adapt" or "adapt-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText]
@@ -58,9 +60,10 @@ internal static class Program
                 case ["guest-adapt", var masterText, var targetText]
                     when long.TryParse(masterText, out var masterBytes) && long.TryParse(targetText, out var targetBytes):
                     return LabGuest.ResizeLegacy(new(new(masterBytes, 512, 512, 0), new(targetBytes, 512, 512, 0)));
-                case ["guest-legacy", var indexText, var bytesText]
+                case ["guest-legacy" or "guest-uefi", var indexText, var bytesText]
                     when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
-                    return LabGuest.Deploy(selectedIndex, legacyBytes: selectedBytes);
+                    return LabGuest.Deploy(selectedIndex, plannedBytes: selectedBytes,
+                        firmware: args[0] == "guest-uefi" ? Firmware.Uefi : Firmware.Legacy);
                 case ["clone-whpx", var qemu, var windowsIso, var workspace, var deployment]:
                     LabHost.RunCloneAsync(qemu, windowsIso, workspace, deployment, swap: false, useWhpx: true)
                         .GetAwaiter().GetResult();

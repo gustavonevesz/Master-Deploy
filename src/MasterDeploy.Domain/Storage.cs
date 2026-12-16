@@ -1,6 +1,6 @@
 namespace MasterDeploy.Domain;
 
-public sealed record PartitionSnapshot(int Number, long Offset, long Size, string Type, string? Letter);
+public sealed record PartitionSnapshot(int Number, long Offset, long Size, string Type, string? Letter, string? GptType = null);
 
 public sealed record DiskSnapshot(
     int Number, string Model, long Size, string Bus, string? UniqueId, string? Serial, string? DevicePath,

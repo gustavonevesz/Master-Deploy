@@ -81,6 +81,8 @@ internal static class PhysicalSectorWriter
                 new { plan.Target, destination.Identity, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256,
                     Mode = manifest is null ? "Integral" : "Inteligente", SparseManifestSha256 = manifest?.Sha256 }));
             using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            if (plan.BootFirmware == Firmware.Uefi)
+                DeploymentImageSpec.ValidateGptSignatures(source, geometry.Bytes);
             if (manifest is not null)
             {
                 progress?.Invoke("Conferindo a integridade do RAW e do mapa…");
@@ -138,9 +140,10 @@ internal static class PhysicalSectorWriter
     }
 
     internal static async Task<string> VerifyAfterReconnectAsync(PhysicalMediaIdentity expected, DiskSnapshot selectedNow,
-        DiskGeometry geometry, string isoPath, string expectedRawSha256, CancellationToken token)
+        DiskGeometry geometry, string isoPath, string expectedRawSha256, CancellationToken token,
+        Firmware firmware = Firmware.Legacy)
     {
-        geometry.ValidateLegacy();
+        geometry.Validate(firmware);
         var check = await PhysicalPreflightReader.ReadAsync(selectedNow, isoPath, token, checkRecovery: true);
         if (check.IdentificationIssues.Count != 0)
             throw new IOException(string.Join(" ", check.IdentificationIssues));
@@ -224,6 +227,8 @@ internal static class PhysicalSectorWriter
             foreach (var volume in volumes.Volumes)
             {
                 Revalidate();
+                if (volume.MicrosoftReserved)
+                    continue;
                 var volumePath = volume.GuidPath ?? throw new IOException("O volume não tem GUID verificável.");
                 var handle = StorageVolumes.OpenDevice(volumePath, 0xc0000000, 3, 0);
                 lockedVolumes.Add(handle);

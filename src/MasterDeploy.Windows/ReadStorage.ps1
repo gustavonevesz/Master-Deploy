@@ -59,6 +59,7 @@ $record = [ordered]@{
                     Offset = [long]$part.Offset
                     Size = [long]$part.Size
                     Type = [string]$part.Type
+                    GptType = if ($part.GptType) { [string]$part.GptType } else { $null }
                     Letter = if ([int][char]$part.DriveLetter -ne 0) { [string]$part.DriveLetter } else { $null }
                 }
             })

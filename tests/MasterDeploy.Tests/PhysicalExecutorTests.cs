@@ -182,10 +182,12 @@ public sealed class PhysicalExecutorTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void SmartTransferJournalsDisjointWritesAndSkipsCleanGaps(bool reused, bool failDuringCleanup)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    public void SmartTransferJournalsDisjointWritesAndSkipsCleanGaps(bool reused, bool failDuringCleanup, bool optimized)
     {
         var raw = new byte[5 * 512];
         raw[0] = 7;
@@ -207,7 +209,7 @@ public sealed class PhysicalExecutorTests
                 disk.Content[512] = 0xD3;
             using (var journal = new PhysicalTransferJournal(path, plan.Id))
             {
-                var transfer = new JournaledSectorTransfer(disk, journal, permit, raw.Length);
+                var transfer = new JournaledSectorTransfer(disk, journal, permit, raw.Length) { ReuseUnchangedZeros = optimized };
                 if (failDuringCleanup)
                 {
                     Assert.Throws<IOException>(() => transfer.CopyAndVerify(source, 512, rawHash, map, CancellationToken.None));
@@ -217,6 +219,7 @@ public sealed class PhysicalExecutorTests
                 {
                     transfer.CopyAndVerify(source, 512, rawHash, map, CancellationToken.None);
                     transfer.Record("verified");
+                    Assert.Equal(optimized ? (reused ? 5 : 4) : 6, disk.Reads);
                     Assert.Equal(rawHash, SectorTransfer.VerifyReadback(disk, raw.Length, 512, rawHash, CancellationToken.None));
                 }
             }
@@ -225,7 +228,7 @@ public sealed class PhysicalExecutorTests
             Assert.Equal(reused ? 3 : 2, disk.Writes);
             Assert.Equal(failDuringCleanup ? 0 : 1, disk.Flushes);
             Assert.Equal(reused && !failDuringCleanup ? 2048 : 1024, events[^1].AcknowledgedBytes);
-            Assert.Equal(failDuringCleanup ? 0 : raw.Length, events[^1].VerifiedBytes);
+            Assert.Equal(failDuringCleanup ? 0 : optimized ? (reused ? 2048 : 1024) : raw.Length, events[^1].VerifiedBytes);
             Assert.Equal(reused, events.Any(item => item.Stage == "Janela de limpeza de zeros reservada" &&
                 item.PossibleWriteStart == 512));
             if (failDuringCleanup)
@@ -244,12 +247,35 @@ public sealed class PhysicalExecutorTests
             new(offset, 512, Convert.ToHexString(SHA256.HashData(raw.AsSpan(offset, 512))));
     }
 
+    [Fact]
+    public void OptimizedReadbackStillRejectsCorruptedClearedWindows()
+    {
+        byte[] raw = new byte[3 * 512];
+        raw[0] = 7;
+        string sha = Convert.ToHexString(SHA256.HashData(raw));
+        var map = new SparseCloneSeal(1, raw.Length, sha,
+            [new(0, 512, Convert.ToHexString(SHA256.HashData(raw.AsSpan(0, 512))))]);
+        var disk = new FixtureDisk(raw.Length) { CorruptOnFlushAt = 512 };
+        disk.Content[512] = 9;
+        string log = Path.Combine(Path.GetTempPath(), $"md-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            using var journal = new PhysicalTransferJournal(log, Guid.NewGuid());
+            var transfer = new JournaledSectorTransfer(disk, journal, () => { }, raw.Length,
+                CancellationToken.None, null) { ReuseUnchangedZeros = true };
+            Assert.Throws<InvalidDataException>(() =>
+                transfer.CopyAndVerify(new MemoryStream(raw), 512, sha, map, CancellationToken.None));
+        }
+        finally { File.Delete(log); }
+    }
+
     private sealed class FixtureDisk(int bytes) : ISectorDestination
     {
         internal byte[] Content { get; } = new byte[bytes];
         internal bool FailSecondWrite { get; init; }
         internal int FailOnWrite { get; init; }
         internal bool FailFlush { get; init; }
+        internal int? CorruptOnFlushAt { get; init; }
         internal int Reads { get; private set; }
         internal int Writes { get; private set; }
         internal int Flushes { get; private set; }
@@ -275,6 +301,8 @@ public sealed class PhysicalExecutorTests
             Flushes++;
             if (FailFlush)
                 throw new IOException("flush failed");
+            if (CorruptOnFlushAt is { } offset)
+                Content[offset] ^= 1;
         }
     }
 }

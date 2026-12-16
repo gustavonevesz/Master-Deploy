@@ -93,8 +93,12 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     private long? attemptedStart;
     private bool windowClearsZeros;
     private bool flushed;
-    private long readAfterFlush;
-    private readonly System.Diagnostics.Stopwatch progressClock = System.Diagnostics.Stopwatch.StartNew();
+    private long readAfterFlush, scannedBeforeFlush;
+    private readonly Dictionary<long, long> inspectedGaps = new();
+    private readonly HashSet<long> clearedWindows = new();
+    private readonly System.Diagnostics.Stopwatch phaseClock = System.Diagnostics.Stopwatch.StartNew();
+    private TimeSpan previousReport;
+    internal bool ReuseUnchangedZeros { get; init; }
     internal Action<string>? Progress { get; init; }
 
     internal JournaledSectorTransfer(ISectorDestination disk, PhysicalTransferJournal journal, PhysicalWritePermit permit,
@@ -115,7 +119,10 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         }
         SectorTransfer.CopySparseAndVerify(source, manifest, capacity, sectorSize, this,
             () => Record("Intenção de gravação inteligente"), token);
-        ConfirmRead(capacity);
+        ConfirmRead(ReuseUnchangedZeros ? readAfterFlush : capacity);
+        if (ReuseUnchangedZeros)
+            Record("Cobertura da verificação inteligente",
+                $"Após flush: {readAfterFlush} bytes relidos. Antes do flush: {capacity - readAfterFlush} bytes confirmados zerados e sem escrita.");
     }
 
     internal void Record(string stage, string? detail = null) =>
@@ -148,6 +155,8 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         sessionToken.ThrowIfCancellationRequested();
         disk.Write(offset, bytes);
         accepted += bytes.Length;
+        if (!clearsZeros)
+            scannedBeforeFlush += bytes.Length;
         ReportProgress();
     }
 
@@ -164,11 +173,17 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         if (range.Offset < 0 || range.Bytes <= 0 || range.Offset > capacity || range.Bytes > capacity - range.Offset)
             throw new InvalidDataException("A faixa de zero excede o SSD autorizado.");
         var buffer = zeroBuffer ??= new byte[SectorTransfer.SparseBlockBytes];
+        bool reuse = !clear && flushed && ReuseUnchangedZeros &&
+            inspectedGaps.TryGetValue(range.Offset, out long inspected) && inspected == range.Bytes;
+        long read = 0;
         for (long consumed = 0; consumed < range.Bytes;)
         {
             token.ThrowIfCancellationRequested();
             long offset = range.Offset + consumed;
             var data = buffer.AsSpan(0, (int)Math.Min(buffer.Length, range.Bytes - consumed));
+            consumed += data.Length;
+            if (reuse && !clearedWindows.Contains(offset))
+                continue;
             Revalidate();
             if (disk.Read(offset, data) != data.Length)
                 throw new IOException($"Leitura incompleta no offset {offset}.");
@@ -179,13 +194,19 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
                 token.ThrowIfCancellationRequested();
                 data.Clear();
                 WriteRange(offset, data, clearsZeros: true);
+                if (ReuseUnchangedZeros)
+                    clearedWindows.Add(offset);
             }
-            consumed += data.Length;
-            if (!clear)
+            read += data.Length;
+            if (clear)
+                scannedBeforeFlush += data.Length;
+            else
                 readAfterFlush += data.Length;
             ReportProgress();
         }
-        return range.Bytes;
+        if (clear && ReuseUnchangedZeros)
+            inspectedGaps.Add(range.Offset, range.Bytes);
+        return read;
     }
 
     public int Read(long offset, Span<byte> buffer)
@@ -199,11 +220,23 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
 
     private void ReportProgress()
     {
-        if (Progress is not { } report || progressClock.Elapsed < TimeSpan.FromSeconds(4))
+        var elapsed = phaseClock.Elapsed;
+        if (Progress is not { } report || elapsed - previousReport < TimeSpan.FromSeconds(4))
             return;
-        progressClock.Restart();
-        report(flushed ? $"Verificando os setores · {readAfterFlush * 100d / capacity:N1}%" :
-            $"Gravando e conferindo as regiões zeradas · {accepted / 1073741824d:N2} GiB gravados");
+        previousReport = elapsed;
+        report(flushed
+            ? DescribeProgress("Verificando a gravação", readAfterFlush, ReuseUnchangedZeros ? accepted : capacity, elapsed)
+            : DescribeProgress("Gravando e conferindo as regiões zeradas", scannedBeforeFlush, capacity, elapsed));
+    }
+
+    internal static string DescribeProgress(string stage, long completed, long total, TimeSpan elapsed)
+    {
+        if (total <= 0 || completed <= 0)
+            return stage;
+        var fraction = Math.Min(1, (double)completed / total);
+        var remaining = TimeSpan.FromSeconds(Math.Min(TimeSpan.FromDays(1).TotalSeconds,
+            elapsed.TotalSeconds * (1 / fraction - 1)));
+        return $"{stage} · {fraction:P1} · cerca de {remaining:hh\\:mm\\:ss} restantes";
     }
 
     public void Flush()
@@ -212,6 +245,8 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         Record("Iniciando flush");
         disk.Flush();
         flushed = true;
+        phaseClock.Restart();
+        previousReport = TimeSpan.Zero;
         Record("Flush concluído");
         Progress?.Invoke("Verificando os setores gravados…");
     }

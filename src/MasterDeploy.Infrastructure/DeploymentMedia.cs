@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Xml;
 using System.Xml.Linq;
 using DiscUtils;
@@ -11,13 +11,17 @@ namespace MasterDeploy.Infrastructure;
 
 public static class DeploymentMedia
 {
-    public static async Task<DeploymentSource> InspectAsync(string path, CancellationToken cancellationToken)
+    public static async Task<DeploymentSource> InspectAsync(string path, CancellationToken cancellationToken,
+        IsoInspection? cached = null)
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
             !string.Equals(Path.GetExtension(path), ".iso", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Selecione uma ISO em um caminho local.");
         await using var iso = IsoHash.OpenRead(path);
-        var hash = await IsoHash.HashAsync(iso, null, cancellationToken).ConfigureAwait(false);
+        // This is a desktop cache hint. The elevated helper validates the ISO without it.
+        var hash = MatchesCachedInspection(iso, cached)
+            ? new IsoHashResult(cached!.Bytes, cached.Sha256, null)
+            : await IsoHash.HashAsync(iso, null, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         iso.Position = 0;
         using var disk = SparseStream.FromStream(iso, Ownership.None);
@@ -35,6 +39,11 @@ public static class DeploymentMedia
         var edition = PhysicalPlan.SelectEdition(ReadEditions(payload));
         return new(Path.GetFullPath(path), hash.Sha256, hash.Bytes, payloads[0], edition);
     }
+
+    internal static bool MatchesCachedInspection(FileStream iso, IsoInspection? cached) =>
+        cached is { Sha256.Length: 64, StructureIssue: null, Bytes: > 0 } &&
+        cached.Sha256.All(Uri.IsHexDigit) && iso.Length == cached.Bytes &&
+        File.GetLastWriteTimeUtc(iso.SafeFileHandle).Ticks == cached.ModifiedUtcTicks;
 
     public static IReadOnlyList<WindowsEdition> ReadEditions(Stream payload)
     {

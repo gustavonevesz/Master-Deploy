@@ -77,7 +77,7 @@ public static partial class SectorTransfer
             expectedSha256 is not { Length: 64 } || !expectedSha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("Capacidade, setores ou hash de releitura inválidos.");
 
-        byte[] block = new byte[1 << 20];
+        byte[] block = new byte[SparseBlockBytes];
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         for (long offset = 0; offset < capacity;)
         {

@@ -63,7 +63,8 @@ public static partial class SectorTransfer
     public static void ValidateSparseSeal(SparseCloneSeal seal, int sectorSize) => SnapshotSparseBlocks(seal, sectorSize, out _);
 
     // Confirm the entire RAW and every omitted range before allowing a physical write.
-    public static void ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token)
+    public static void ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token,
+        Action<long>? progress = null)
     {
         if (!source.CanRead || !source.CanSeek || source.Length != seal.Bytes)
             throw new InvalidDataException("A origem RAW diverge da capacidade do manifesto.");
@@ -79,6 +80,7 @@ public static partial class SectorTransfer
             source.ReadExactly(data);
             ValidateSparseBlock(block, data);
             hash.AppendData(data);
+            progress?.Invoke(source.Position);
         }
         HashZeroRangesUntil(seal.Bytes);
         token.ThrowIfCancellationRequested();
@@ -96,6 +98,7 @@ public static partial class SectorTransfer
                 if (data.ContainsAnyExcept((byte)0))
                     throw new InvalidDataException($"O mapa omite dados do RAW no offset {offset}.");
                 hash.AppendData(data);
+                progress?.Invoke(source.Position);
             }
         }
     }

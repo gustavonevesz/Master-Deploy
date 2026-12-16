@@ -445,8 +445,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         var physicalProgress = new Progress<PhysicalOperationFrame>(frame => SetPhysicalStatus(frame.Message));
         try
         {
-            SetPhysicalStatus("Identificando a edição e conferindo a ISO…");
-            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token), cancellation.Token);
+            SetPhysicalStatus("Identificando a edição da ISO…");
+            var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token,
+                iso.Entry.LastInspection), cancellation.Token);
             var artifacts = receipt is null
                 ? await Task.Run(async () =>
                 {

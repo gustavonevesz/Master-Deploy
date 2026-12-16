@@ -144,3 +144,9 @@ O KingFast foi liberado para o teste de boot Legacy sem mídia externa, com acei
 O operador confirmou que o KingFast inicializou com sucesso no computador de destino. O relato confirma o boot físico. A conclusão do OOBE e a chegada à área de trabalho não foram discriminadas no relato. O SHA-256 divergente após a montagem pelo Windows e a comparação pontual aprovada permanecem nas evidências anteriores.
 
 A publicação de origem `2cb52d2`, com 1.004 componentes, foi instalada em Arquivos de Programas. Os atalhos de Documentos e do Menu Iniciar abriram a versão operacional. O estado habilitado de **Criar SSD** foi confirmado com o KingFast, Windows básico e Legacy, em leitura. O diretório de dados local é compartilhado entre versões, e o pacote 0.1.15 permanece disponível para rollback. O operador confirma o destino e o efeito destrutivo diretamente no aplicativo.
+
+### Redução de leituras no fluxo convencional
+
+O desktop reaproveita o SHA-256 da inspeção da ISO quando o tamanho e a data no handle aberto coincidem. O auxiliar elevado continua autenticando a ISO diretamente. A inspeção da origem RAW continua validando o SHA-256 e as lacunas do mapa. O progresso passa a informar percentual e estimativa por fase quando há bytes suficientes para aferir a taxa.
+
+No modo inteligente, as lacunas previamente lidas como zero e preservadas sob o mesmo bloqueio dispensam a segunda leitura. Após flush, o auxiliar verifica todos os blocos do mapa e as janelas zeradas durante a operação. O diário distingue bytes relidos após flush de bytes confirmados zerados durante a transferência. A releitura integral por SHA-256 após reconexão permanece em Opções avançadas. A garantia de igualdade depois de reconectar exige essa operação separada.

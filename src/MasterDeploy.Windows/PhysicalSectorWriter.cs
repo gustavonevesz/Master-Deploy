@@ -85,7 +85,16 @@ internal static class PhysicalSectorWriter
             {
                 progress?.Invoke("Conferindo a integridade do RAW e do mapa…");
                 journal.Record("Conferindo o RAW e todas as faixas do mapa selado");
-                SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token);
+                var sourceClock = System.Diagnostics.Stopwatch.StartNew();
+                var lastReport = TimeSpan.Zero;
+                SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token, bytes =>
+                {
+                    var elapsed = sourceClock.Elapsed;
+                    if (progress is null || elapsed - lastReport < TimeSpan.FromSeconds(4))
+                        return;
+                    lastReport = elapsed;
+                    progress(JournaledSectorTransfer.DescribeProgress("Conferindo RAW e mapa", bytes, geometry.Bytes, elapsed));
+                });
             }
             var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
             if (evidence.IdentificationIssues.Count != 0)
@@ -106,7 +115,7 @@ internal static class PhysicalSectorWriter
             journal.Record("Bloqueando volumes do SSD autorizado");
             destination.LockVolumes(volumes);
             transfer = new JournaledSectorTransfer(destination, journal, permit, geometry.Bytes, token)
-                { Progress = progress };
+                { Progress = progress, ReuseUnchangedZeros = manifest is not null };
             progress?.Invoke("Gravando o Windows e verificando as regiões zeradas…");
             transfer.CopyAndVerify(source, geometry.LogicalSector, seal.Sha256, manifest?.Seal, token);
             transfer.Record("Gravação e releitura pelo handle concluídas");

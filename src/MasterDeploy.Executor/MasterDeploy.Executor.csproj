@@ -9,4 +9,7 @@
     <ProjectReference Include="../MasterDeploy.Windows/MasterDeploy.Windows.csproj" />
     <ProjectReference Include="../MasterDeploy.Infrastructure/MasterDeploy.Infrastructure.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(BenchQualification)' == 'true'">
+    <DefineConstants>$(DefineConstants);BENCH_QUALIFICATION</DefineConstants>
+  </PropertyGroup>
 </Project>

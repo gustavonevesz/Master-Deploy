@@ -67,6 +67,16 @@ internal static class NativeMediaIdentity
         return new(source, key, (validSerial ? serial : wwn!)[^4..]);
     }
 
+    internal static bool MatchesBenchAta(SafeFileHandle disk, string serialSha256, string suffix, string firmware)
+    {
+        var data = IdentifySat(disk, true);
+        if (data is null || Parse(data, false) is not { } identity || identity.SerialSuffix != suffix)
+            return false;
+        var serial = Encoding.ASCII.GetString(IdentifyText(data.AsSpan(20, 20), swapWords: true)).Trim(' ', '\0');
+        var revision = Encoding.ASCII.GetString(IdentifyText(data.AsSpan(46, 8), swapWords: true)).Trim(' ', '\0');
+        return revision == firmware && Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(serial))) == serialSha256;
+    }
+
     private static string? AtaWorldWideName(ReadOnlySpan<byte> data)
     {
         ushort support = BinaryPrimitives.ReadUInt16LittleEndian(data[168..]);

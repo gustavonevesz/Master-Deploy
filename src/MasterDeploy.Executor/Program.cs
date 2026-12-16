@@ -13,6 +13,11 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+#if BENCH_QUALIFICATION
+        if (args is ["bench-prepare", var serialHash, var suffix, var firmware, var capacity] &&
+            long.TryParse(capacity, NumberStyles.None, CultureInfo.InvariantCulture, out long bytes))
+            return await BenchPreparation.RunAsync(serialHash, suffix, firmware, bytes);
+#endif
         if (args.Length is < 2 or > 3 || !Guid.TryParseExact(args[0], "N", out var id) || id == Guid.Empty ||
             !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out int parentId) ||
             (args.Length == 3 && args[2] is not ("transferir" or "verificar")))

@@ -189,6 +189,17 @@ internal static class PhysicalSectorWriter
             catch { handle.Dispose(); throw; }
         }
 
+        internal void DemandBenchAta(string serialSha256, string suffix, string firmware)
+        {
+            Revalidate();
+            if (!NativeMediaIdentity.MatchesBenchAta(disk, serialSha256, suffix, firmware))
+            {
+                continuity.Invalidate("Série ATA ou firmware diverge da bancada autorizada");
+                continuity.Demand();
+            }
+            continuity.Demand();
+        }
+
         internal void Consume()
         {
             if (Interlocked.Exchange(ref consumed, 1) != 0)

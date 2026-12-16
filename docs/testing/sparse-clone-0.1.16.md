@@ -150,3 +150,9 @@ A publicação de origem `2cb52d2`, com 1.004 componentes, foi instalada em Arqu
 O desktop reaproveita o SHA-256 da inspeção da ISO quando o tamanho e a data no handle aberto coincidem. O auxiliar elevado continua autenticando a ISO diretamente. A inspeção da origem RAW continua validando o SHA-256 e as lacunas do mapa. O progresso passa a informar percentual e estimativa por fase quando há bytes suficientes para aferir a taxa.
 
 No modo inteligente, as lacunas previamente lidas como zero e preservadas sob o mesmo bloqueio dispensam a segunda leitura. Após flush, o auxiliar verifica todos os blocos do mapa e as janelas zeradas durante a operação. O diário distingue bytes relidos após flush de bytes confirmados zerados durante a transferência. A releitura integral por SHA-256 após reconexão permanece em Opções avançadas. A garantia de igualdade depois de reconectar exige essa operação separada.
+
+### Qualificação UEFI/GPT na candidata 0.1.17
+
+A preparação virtual de 48 GiB foi aprovada com EFI FAT32 de 260 MiB, MSR de 16 MiB, Windows NTFS e Recovery NTFS. O WinPE confirmou a aplicação do Windows, o BCDBoot para UEFI e o registro da imagem de recuperação. A tabela GPT foi comparada ao plano, e os discos virtuais de controle permaneceram intactos. O RAW de 51.539.607.552 bytes foi comparado com o QCOW2, validado nos cabeçalhos GPT primário e de backup, e selado com o mapa correspondente. O suporte inicial exige 512/512. Em nova capacidade prepara-se o layout exato na VM e o cache é reutilizado nas operações compatíveis.
+
+A imagem inicializou sem ISO com firmware OVMF em snapshot. A primeira sessão terminou em "Preparando-se" no limite de dez minutos. Uma segunda sessão, com a mesma imagem e prazo maior, passou dessa tela e manteve a captura preta. O OOBE e o boot UEFI em hardware continuam pendentes. O ensaio foi encerrado sem gravação física. Evidências em `artifacts/uefi-qualification`. A regressão passou com 160 testes.

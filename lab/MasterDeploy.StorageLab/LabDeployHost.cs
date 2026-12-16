@@ -92,7 +92,7 @@ internal static partial class LabHost
         try
         {
             await monitor.ConnectAsync();
-            var frames = mode == "winre" ? 90 : useWhpx ? 30 : mode == "smoke" ? 45 : 90;
+            var frames = mode is "winre" or "uefi" ? 90 : useWhpx ? 30 : mode == "smoke" ? 45 : 90;
             var recoveryStep = 0;
             for (var frame = 1; frame <= frames; frame++)
             {

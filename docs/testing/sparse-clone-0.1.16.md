@@ -156,3 +156,15 @@ No modo inteligente, as lacunas previamente lidas como zero e preservadas sob o 
 A preparação virtual de 48 GiB foi aprovada com EFI FAT32 de 260 MiB, MSR de 16 MiB, Windows NTFS e Recovery NTFS. O WinPE confirmou a aplicação do Windows, o BCDBoot para UEFI e o registro da imagem de recuperação. A tabela GPT foi comparada ao plano, e os discos virtuais de controle permaneceram intactos. O RAW de 51.539.607.552 bytes foi comparado com o QCOW2, validado nos cabeçalhos GPT primário e de backup, e selado com o mapa correspondente. O suporte inicial exige 512/512. Em nova capacidade prepara-se o layout exato na VM e o cache é reutilizado nas operações compatíveis.
 
 A imagem inicializou sem ISO com firmware OVMF em snapshot. A primeira sessão terminou em "Preparando-se" no limite de dez minutos. Uma segunda sessão, com a mesma imagem e prazo maior, passou dessa tela e manteve a captura preta. O OOBE e o boot UEFI em hardware continuam pendentes. O ensaio foi encerrado sem gravação física. Evidências em `artifacts/uefi-qualification`. A regressão passou com 160 testes.
+
+### Continuação da qualificação UEFI · 17/12/2026
+
+O laboratório reutilizou o QCOW2 de 48 GiB com firmware OVMF, disco de alterações separado, uma vCPU e sem ISO do Windows presente. Com WHPX e `q35,pic=off`, a cópia retomada exibiu a seleção regional usando o mesmo mecanismo de captura. O operador autorizou o aceite dos termos na VM descartável. O Windows 10 Pro 19045 x64 concluiu o OOBE offline e exibiu a área de trabalho. O `msinfo32` confirmou modo UEFI, e uma inicialização subsequente carregou `bootmgfw.efi` da partição GPT.
+
+- OOBE, área de trabalho e informações do sistema em `artifacts/uefi-qualification/pic-off/screen-083520.png`, `screen-084734.png` e `screen-084819.png`.
+- Boot Manager GPT na inicialização subsequente em `artifacts/uefi-qualification/stock-lab/screen-084928.png`.
+- O SHA-256 do QCOW2 de origem permaneceu `8BA59C154E7467FC9385AF790F2A61CBC6D7886008FF0EBEED82417117183FF2`. A VM gravou somente na sua camada descartável.
+- Uma segunda sessão, iniciada em paralelo a partir de outra camada vazia, ficou sem display inicializado. O controle anterior em TCG retomou uma instalação interrompida e apresentou erro de configuração do Windows. Esses controles não isolam uma causa única para a tela preta. A opção `pic=off` segue a [documentação do WHPX para convidados Windows 10](https://www.qemu.org/docs/master/system/whpx.html).
+- O boot virtual de uma cópia e o reboot do Windows instalado foram confirmados. Repetibilidade a frio, Secure Boot e boot UEFI em hardware aguardam evidência própria. O comparativo físico segue [o roteiro da candidata](qualification.md#comparação-física-da-candidata-0117).
+
+A candidata local `0.1.17-597e69ea9b31` foi compilada, com 1.004 componentes conferidos por tamanho e SHA-256. Os 47 testes direcionados de preparação de imagens e transferência inteligente passaram em `artifacts/test-results/masterdeploy-017-focused.trx`. A instalação operacional 0.1.16 permaneceu em uso.

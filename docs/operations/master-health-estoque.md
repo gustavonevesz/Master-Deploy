@@ -1,0 +1,66 @@
+﻿# Master Health Estoque
+
+O perfil usa Windows 10 x64 generalizado. A configuração de patrimônio, endereço IP, e-mail, Nextcloud e MicroSIP é individual e ocorre depois que o SSD é instalado no computador de destino. Use os instaladores oficiais aprovados pela TI para Windows 10 x64 e as licenças autorizadas. Ativação, acesso remoto não supervisionado e Sentinela ficam fora desta etapa.
+
+## Configuração do destino
+
+- Criar a conta local `Admin` no grupo Administradores e a conta `Master` no grupo Usuários. O técnico define senhas individuais no destino. O pacote e os registros não armazenam senhas.
+- Adicionar `10.0.0.97 masterhealth.cloudnexcore.com.br` ao arquivo hosts do Windows de destino. Preservar entradas e aliases de outros nomes e manter exatamente um mapeamento para o nome do Nexcore.
+- Instalar Google Chrome e configurar as associações HTTP, HTTPS, HTML e HTM para os novos perfis. Em perfis que já escolheram navegador, usar a tela de aplicativos padrão do Windows para confirmação do usuário.
+- Manter a barra de favoritos do Chrome visível. Aplicar os favoritos na ordem da tabela e iniciar com Clínica nas Nuvens e WeTalkie.
+- Usar a identidade visual verde naval. Aplicar o papel de parede definitivo quando disponibilizado, com restrição de troca somente na conta Master. Até lá, usar fundo sólido provisório e preservar a liberdade do Admin.
+
+| Ordem | Favorito | URL |
+| --- | --- | --- |
+| 1 | Suporte Master | https://apps.clickpontonet.com.br/suportemaster/admin/admin_main.php |
+| 2 | Ouvidoria | https://apps.clickpontonet.com.br/ouvidoriamaster/admin/ |
+| 3 | Ocorrências | https://apps.clickpontonet.com.br/ocorrenciasmaster/admin/ |
+| 4 | Clínica nas Nuvens | https://app.clinicanasnuvens.com.br/ |
+| 5 | WeTalkie | https://admin.wetalkie.net/login.jsf |
+| 6 | WhatsApp Web | https://web.whatsapp.com/ |
+| 7 | Nexcore | https://masterhealth.cloudnexcore.com.br/login |
+
+## Aplicativos
+
+Google Chrome, Nextcloud Desktop, Mozilla Thunderbird, WinRAR, MicroSIP, AnyDesk, TeamViewer, Flameshot, Audacity, LibreOffice e Mozilla Firefox fazem parte do perfil. O Microsoft Office é um módulo opcional até a TI definir a edição e o pacote autorizado. O papel de parede definitivo também pode ser fornecido depois. Esses dois itens têm estado próprio no relatório.
+
+Para os MSI aprovados, a referência é instalação sem reinício automático. A TI valida os parâmetros e o hash para cada versão de instalador EXE. O Office Deployment Tool recebe o XML aprovado pela TI. Para AnyDesk e TeamViewer, instalar somente o cliente aprovado e deixar configuração de acesso para atendimento supervisionado. [Opções padrão do Windows Installer](https://learn.microsoft.com/en-us/windows/desktop/msi/standard-installer-command-line-options) · [Office Deployment Tool](https://learn.microsoft.com/en-us/deployoffice/overview-office-deployment-tool) · [Instalação do Chrome Enterprise](https://support.google.com/chrome/a/answer/7650247) · [AnyDesk CLI](https://support.anydesk.com/command-line-interface-for-windows) · [Instalação empresarial do TeamViewer](https://www.teamviewer.com/en-us/global/support/knowledge-base/teamviewer-remote/deployment/mass-deployment-user-guide/deploy-teamviewer-host-or-full-client-9-10/)
+
+## Provisionamento no Windows de destino
+
+O provisionador `scripts/Invoke-MasterHealthStock.ps1` é executado por um técnico depois do OOBE, no próprio destino. O instalador do Master Deploy e o executor físico permanecem independentes desta etapa. As associações do Chrome são importadas antes do primeiro login de Admin e Master. Para uma conta que já escolheu o navegador, use Aplicativos padrão no Windows. [Associações padrão do Windows](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-default-application-association-servicing-command-line-options)
+
+O catálogo JSON da TI e os instaladores precisam estar no mesmo diretório confiável, com gravação restrita à TI. O catálogo é a aprovação dos arquivos, parâmetros e licenças. O script compara o SHA-256 e disponibiliza uma prévia de pacotes aprovados e pendentes. Um catálogo parcial permite provisionar e validar os itens disponíveis.
+
+| Campo | Conteúdo |
+| --- | --- |
+| `id` | `Chrome`, `Nextcloud`, `Thunderbird`, `Office`, `WinRAR`, `MicroSIP`, `AnyDesk`, `TeamViewer`, `Flameshot`, `Audacity`, `LibreOffice` ou `Firefox` |
+| `file` | Nome do MSI ou EXE oficial, sem componentes de diretório |
+| `sha256` | SHA-256 aprovado do instalador |
+| `arguments` | Parâmetros silenciosos para o EXE, verificados para a versão exata. Os MSI usam `/qn /norestart` |
+| `configuration` e `configurationSha256` | Nome e SHA-256 do XML da TI, exigidos somente na integração opcional do Office Deployment Tool |
+
+```powershell
+.\Invoke-MasterHealthStock.ps1 -InstallerManifest .\catalogo.json
+.\Invoke-MasterHealthStock.ps1 -InstallerManifest .\catalogo.json -TargetComputer 'NOME-DO-DESTINO' -Apply -Confirm
+```
+
+O segundo comando é executado em Windows PowerShell x64 elevado no computador de destino. O técnico pode informar `-Wallpaper` com JPG ou BMP aprovado. O perfil aplica fundo verde naval provisório quando ainda não há imagem e registra resultados dos instaladores em `%ProgramFiles%\Master Health Estoque\install-results.json`. Os instaladores também podem indicar reinicialização pendente. O catálogo fica fora do repositório de distribuição.
+
+O instalador do MicroSIP registra o programa no perfil que o executa. Use o catálogo aprovado em um PowerShell x64 aberto pela conta local Master, com acesso de leitura aos arquivos e sem elevação. A configuração da conta SIP continua individual.
+
+```powershell
+.\Invoke-MasterHealthStock.ps1 -InstallerManifest .\catalogo.json -TargetComputer 'NOME-DO-DESTINO' -InstallMicroSip -Apply -Confirm
+```
+
+Use os distribuidores oficiais para os pacotes livres e valide a versão escolhida em Windows 10 x64. A TI fornece os pacotes licenciados e as opções de instalação das versões EXE aprovadas. [Nextcloud Desktop](https://download.nextcloud.com/desktop/releases/Windows/) · [Thunderbird](https://www.thunderbird.net/en-US/thunderbird/all/) · [Firefox MSI](https://support.mozilla.org/en-US/kb/deploy-firefox-msi-installers) · [Flameshot](https://flameshot.org/docs/installation/installation-windows/) · [Audacity](https://www.audacityteam.org/download/windows/) · [LibreOffice](https://www.libreoffice.org/download/) · [MicroSIP](https://www.microsip.org/downloads) · [WinRAR](https://www.rarlab.com/download.htm)
+
+## Qualificação inicial
+
+Em 17/12/2026, a VM isolada com Windows 10 Pro x64 recebeu o Chrome Enterprise e o provisionador importou as associações do Chrome. Nextcloud Desktop, Thunderbird, Flameshot, Audacity, LibreOffice e Firefox retornaram código 0 na instalação silenciosa sem solicitar reinicialização. Os instaladores tinham assinatura Authenticode válida. A captura `artifacts/uefi-qualification/stock-lab/screen-090953.png` registra os seis códigos. Um erro da asserção do próprio ensaio interpretou uma coleção de valores nulos como falha. A verificação posterior de configuração usa uma asserção corrigida.
+
+Em `artifacts/uefi-qualification/stock-lab/screen-091200.png`, a releitura confirmou o mapeamento único do Nexcore, o Chrome como padrão do Windows para HTTP, HTTPS, HTM e HTML, sete favoritos, as duas abas, o grupo de cada conta e a política de fundo no perfil Master. O MicroSIP 3.23.11 voltou a retornar código 0 sob a conta padrão Master, sem elevação, e registrou-se no próprio HKCU. A evidência está em `screen-091540.png` no mesmo diretório. Os oito instaladores e seus hashes constam no catálogo local de laboratório `catalogo-laboratorio.json`.
+
+Os testes em Windows PowerShell 5.1 também exercitam a preservação do hosts, a execução com catálogo parcial ou vazio, a rejeição de caminho e hash divergentes, o XML opcional do Office e a rejeição de um nome de destino diferente.
+
+A liberação pelo botão **Criar SSD** depende da integração do perfil ao vínculo de cache e selo. A homologação dos clientes comerciais depende dos pacotes e licenças aprovados para WinRAR, AnyDesk e TeamViewer. O Office e o arquivo de papel de parede definitivo permanecem opcionais.

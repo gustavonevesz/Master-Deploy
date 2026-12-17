@@ -11,6 +11,7 @@ $done = Join-Path $PSScriptRoot 'machine-complete.json'
 $setupKey = 'HKLM:\SOFTWARE\MasterDeploy\Stock'
 $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $launch = "-NoProfile -ExecutionPolicy RemoteSigned -File `"$PSCommandPath`""
+$machineLock = 'Local\MasterDeploy.Stock'
 
 if ($isMaster) {
     $userState = 'HKCU:\Software\MasterDeploy\Stock'
@@ -31,6 +32,14 @@ if (Test-Path -LiteralPath $done) { return }
 if (!$Interactive) {
     $setupSid = (Get-ItemProperty -LiteralPath $setupKey -Name SetupSid -ErrorAction SilentlyContinue).SetupSid
     if ($identity.User.Value -eq $setupSid) {
+        # Windows Run can start during the same logon, while FirstLogonCommands already owns provisioning.
+        try {
+            $active = [Threading.Mutex]::OpenExisting($machineLock, [Security.AccessControl.MutexRights]::Synchronize)
+            $active.Dispose()
+            return
+        }
+        catch [Threading.WaitHandleCannotBeOpenedException] { }
+        catch [UnauthorizedAccessException] { return }
         Start-Process -FilePath $powershell -ArgumentList "$launch -Interactive" -Verb RunAs
     }
     return
@@ -38,7 +47,7 @@ if (!$Interactive) {
 
 try {
     if (!$isAdmin) { throw 'Entre pela primeira vez no Windows usando a conta administrativa do OOBE.' }
-    $mutex = [Threading.Mutex]::new($false, 'Local\MasterDeploy.Stock')
+    $mutex = [Threading.Mutex]::new($false, $machineLock)
     try {
         try { $acquired = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $acquired = $true }

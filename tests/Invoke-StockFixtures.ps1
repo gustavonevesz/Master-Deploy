@@ -80,3 +80,18 @@ try {
 if (!$rejected) { throw 'The mismatched computer name was accepted.' }
 
 'Hosts, partial catalog, atomic replacement, digest, path, Office XML and destination fixtures passed.'
+
+& {
+    function Get-ItemProperty { [pscustomobject]@{ SetupSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } }
+    function Start-Process { throw 'Windows Run requested elevation while the first-logon provisioner was active.' }
+    $created = $false
+    $mutex = [Threading.Mutex]::new($true, 'Local\MasterDeploy.Stock', [ref]$created)
+    try {
+        if (!$created) { throw 'The stock logon mutex already exists in the test session.' }
+        & (Join-Path $PSScriptRoot '../scripts/Start-Stock.ps1')
+    } finally {
+        if ($created) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+'Duplicate elevation from Windows Run was suppressed while provisioning held the mutex.'

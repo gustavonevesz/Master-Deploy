@@ -92,8 +92,14 @@ try {
             foreach ($item in $items) {
                 if ($names.ContainsKey($item.Name)) { throw "Arquivo repetido no pacote Estoque: $($item.Name)" }
                 $names[$item.Name] = $true
-                $packed = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $item.Path, $item.Name, 'NoCompression')
+                $packed = $zip.CreateEntry($item.Name, [IO.Compression.CompressionLevel]::NoCompression)
                 $packed.LastWriteTime = [DateTimeOffset]::new(2000, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+                $inputFile = [IO.File]::OpenRead($item.Path)
+                try {
+                    $entryStream = $packed.Open()
+                    try { $inputFile.CopyTo($entryStream) }
+                    finally { $entryStream.Dispose() }
+                } finally { $inputFile.Dispose() }
             }
         } finally { $zip.Dispose() }
     }

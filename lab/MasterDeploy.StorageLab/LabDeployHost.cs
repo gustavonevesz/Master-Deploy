@@ -56,6 +56,8 @@ internal static partial class LabHost
     {
         var accelerator = useWhpx ? "whpx" : "tcg,thread=multi";
         bool uefi = mode == "uefi";
+        // OVMF uses APIC. WHPX on Windows 10 can flood the PIC interrupt path.
+        var machine = uefi ? (useWhpx ? "q35,pic=off" : "q35") : "pc";
         var evidence = Directory.CreateDirectory(Path.Combine(Path.GetFullPath(run),
             $"boot-{(useWhpx ? "whpx-" : "")}{Guid.NewGuid():N}"));
         var start = new ProcessStartInfo(emulator)
@@ -65,7 +67,7 @@ internal static partial class LabHost
         };
         string[] arguments =
         [
-            "-name", "Master Deploy Boot Lab", "-machine", uefi ? "q35" : "pc", "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
+            "-name", "Master Deploy Boot Lab", "-machine", machine, "-accel", accelerator, "-m", "3072", "-smp", useWhpx ? "1" : "2",
             "-nic", "none", "-nodefaults", "-display", "none", "-device", "VGA", "-monitor", "none", "-qmp", "stdio",
             "-serial", "none", "-snapshot",
             "-drive", $"if=none,format={format},id=boot,file={target.Replace(",", ",,")}",

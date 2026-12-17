@@ -17,14 +17,15 @@ public sealed record DiskGeometry(long Bytes, int LogicalSector, int PhysicalSec
 }
 
 public sealed record DeploymentImageSpec(DiskGeometry Geometry, int ImageIndex, string IsoSha256,
-    Firmware BootFirmware = Firmware.Legacy)
+    Firmware BootFirmware = Firmware.Legacy, string? StockSha256 = null)
 {
     public IReadOnlyList<PlannedPartition> Layout => PhysicalPlan.PreviewLayout(Geometry.Bytes, BootFirmware);
 
     public void Validate()
     {
         Geometry.Validate(BootFirmware);
-        if (ImageIndex <= 0 || IsoSha256 is not { Length: 64 } || !IsoSha256.All(Uri.IsHexDigit))
+        if (ImageIndex <= 0 || IsoSha256 is not { Length: 64 } || !IsoSha256.All(Uri.IsHexDigit) ||
+            StockSha256 is not null && !SectorImageSeal.IsSha256(StockSha256))
             throw new InvalidDataException("A identificação da ISO e o índice do Windows são obrigatórios.");
     }
 
@@ -92,19 +93,22 @@ public sealed record LegacyResizePlan(DiskGeometry Master, DiskGeometry Target)
 }
 
 public sealed record SectorImageSeal(long Bytes, string Sha256, string ImageSha256, string SourceIsoSha256, int ImageIndex,
-    string Format, Firmware BootFirmware = Firmware.Legacy)
+    string Format, Firmware BootFirmware = Firmware.Legacy, string? StockSha256 = null)
 {
     public void Validate(DeploymentSource source, DiskGeometry geometry, string authorizedImageSha256,
-        Firmware firmware = Firmware.Legacy)
+        Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
         geometry.Validate(firmware);
-        if (BootFirmware != firmware || Format != "raw" || Bytes != geometry.Bytes || ImageIndex != source.Edition.Index ||
+        if (BootFirmware != firmware || StockSha256 != stockSha256 || stockSha256 is not null && !IsSha256(stockSha256) ||
+            Format != "raw" || Bytes != geometry.Bytes || ImageIndex != source.Edition.Index ||
             !SameHash(source.Sha256, SourceIsoSha256) || !SameHash(authorizedImageSha256, ImageSha256) ||
             Sha256 is not { Length: 64 } || !Sha256.All(Uri.IsHexDigit))
             throw new InvalidDataException("O selo RAW não corresponde à origem, à imagem ou ao SSD autorizados.");
     }
 
     private static bool SameHash(string expected, string observed) =>
-        expected is { Length: 64 } && expected.All(Uri.IsHexDigit) &&
+        IsSha256(expected) &&
         string.Equals(expected, observed, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSha256(string value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 }

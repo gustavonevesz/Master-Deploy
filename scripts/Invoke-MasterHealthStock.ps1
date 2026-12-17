@@ -259,23 +259,40 @@ if ($master -and $master.SID.Value -in (Get-LocalGroupMember -SID $adminSid).SID
 }
 $folder = Join-Path $env:ProgramFiles 'Master Health Estoque'
 [void](New-Item -Path $folder -ItemType Directory -Force)
-$results = [Collections.Generic.List[object]]::new()
+$reportPath = Join-Path $folder 'install-results.json'
+$results = [ordered]@{}
+if (Test-Path -LiteralPath $reportPath) {
+    foreach ($record in (Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json)) {
+        if ($record.Product -in $products) { $results[$record.Product] = $record }
+    }
+}
 foreach ($product in $products) {
     if ($product -eq 'MicroSIP') { continue }
     $installer = $installers | Where-Object Id -eq $product
     if (!$installer) { continue }
+    $previous = $results[$product]
+    if ($null -ne $previous.ExitCode -and $previous.ExitCode -in 0, 3010, 1641 -and
+        $previous.Hash -eq $installer.Hash -and $previous.XmlHash -eq $installer.XmlHash) {
+        if (!$previous.Reboot -or (Get-Date -Date $previous.FinishedAt) -lt $os.LastBootUpTime) {
+            $previous.Reboot = $false
+            continue
+        }
+        throw "Reinicie o Windows antes de retomar a instalacao de $product."
+    }
     $exitCode = $null
     Write-Host "Instalando $product..."
     $elapsed = [Diagnostics.Stopwatch]::StartNew()
     try {
         $exitCode = Install-StockProduct $installer
-        $results.Add([pscustomobject]@{ Product = $product; ExitCode = $exitCode; Reboot = $exitCode -ne 0; Seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 1) })
+        $results[$product] = [pscustomobject]@{ Product = $product; ExitCode = $exitCode; Reboot = $exitCode -ne 0
+            FinishedAt = (Get-Date).ToString('o'); Hash = $installer.Hash; XmlHash = $installer.XmlHash; Seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 1) }
     } catch {
-        $results.Add([pscustomobject]@{ Product = $product; Error = $_.Exception.Message; Seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 1) })
+        $results[$product] = [pscustomobject]@{ Product = $product; Error = $_.Exception.Message; Seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 1) }
         Write-Warning "$product falhou. Consulte o relatorio."
     }
-    ConvertTo-Json -InputObject $results.ToArray() | Set-Content -LiteralPath (Join-Path $folder 'install-results.json') -Encoding UTF8
-    if ($exitCode -eq 1641) { throw 'O instalador iniciou uma reinicializacao. Retome apos reiniciar.' }
+    ConvertTo-Json -InputObject @($results.Values) | Set-Content -LiteralPath "$reportPath.tmp" -Encoding UTF8
+    Move-Item -LiteralPath "$reportPath.tmp" -Destination $reportPath -Force
+    if ($exitCode -in 3010, 1641) { throw 'O instalador solicitou uma reinicializacao. Retome apos reiniciar.' }
 }
 
 $hostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -299,5 +316,5 @@ Set-ChromeDefaults $folder
 [void](Get-StockAccount 'Admin' $adminSid)
 $master = Get-StockAccount 'Master' 'S-1-5-32-545'
 Set-MasterWallpaper $master $folder $Wallpaper
-$summary.Results = $results.ToArray()
+$summary.Results = @($results.Values | Where-Object { $_.Product -in $installers.Id })
 [pscustomobject]$summary

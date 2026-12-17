@@ -68,7 +68,8 @@ internal static partial class LabHost
                 DeploymentImageSpec.ValidateGptSignatures(raw, bytes);
             Console.WriteLine("MD|stage|Calculando o SHA-256 dos setores exportados");
             var metadata = new SectorImageSeal(raw.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
-                hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw", firmware);
+                hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw", firmware,
+                data.TryGetProperty("StockSha256", out var stock) ? stock.GetString() : null);
             await using (var output = new FileStream(seal, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 createdSeal = true;

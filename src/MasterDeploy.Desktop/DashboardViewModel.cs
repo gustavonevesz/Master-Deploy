@@ -69,7 +69,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         PrepareImage = new ActionCommand(PrepareImageAsync, CanCheckPhysical);
         CreatePhysical = new ActionCommand(() => RunPhysicalArtifactAsync(false), CanCheckPhysical);
         VerifyPhysical = new ActionCommand(() => RunPhysicalArtifactAsync(true),
-            () => completedWrite is { } receipt && receipt.Challenge.Seal.BootFirmware == SelectedFirmware && CanCheckPhysical());
+            () => completedWrite is { } receipt && receipt.Challenge.Seal.BootFirmware == SelectedFirmware &&
+                (receipt.Challenge.Seal.StockSha256 is not null) == IsStockProfile && CanCheckPhysical());
         CheckAsAdministrator = new ActionCommand(() => CheckPhysicalAsync(true), CanCheckPhysical);
         Cancel = new ActionCommand(() => (running ?? checkingPhysical)?.Cancel(), () => !CanConfigure);
         ReloadHistory();
@@ -82,7 +83,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     ];
     public string[] Modes { get; } = ["Instalação direta", "Mídia instaladora"];
     public string[] Firmwares { get; } = ["UEFI", "Legacy"];
-    public string[] DeploymentProfiles { get; } = ["Windows básico", "Master Health"];
+    public string[] DeploymentProfiles { get; } = ["Windows básico", "Master Health Estoque"];
     public string DeploymentProfile { get => field; set { field = value; Changed(); } } = "Windows básico";
 
     public string Mode { get => field; set { field = value; Changed(); } } = "Instalação direta";
@@ -109,7 +110,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public bool CanConfigure => !IsSimulating && checkingPhysical is null;
     public bool IsBusyOperation => !CanConfigure;
     public bool IsPhysicalProfile => Mode == Modes[0] && Firmwares.Contains(Firmware) &&
-        DeploymentProfile == DeploymentProfiles[0];
+        DeploymentProfiles.Contains(DeploymentProfile);
+    private bool IsStockProfile => DeploymentProfile == DeploymentProfiles[1];
     private Domain.Firmware SelectedFirmware => Firmware == Firmwares[0] ? Domain.Firmware.Uefi : Domain.Firmware.Legacy;
     public string PhysicalElapsed { get; private set; } = "";
     public bool IsPhysicalTransferRunning { get; private set; }
@@ -397,7 +399,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             PreparedSourceDescription = $"{source.Edition.Name} x64 · índice {source.Edition.Index} · {disk.Capacity}";
             Changed(nameof(PreparedSourceDescription));
             var progress = new Progress<string>(SetImageStatus);
-            imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token, firmware), cancellation.Token);
+            var stockSha256 = ImagePreparationClient.StockPackageHash(IsStockProfile);
+            imagePreparation = await Task.Run(() => ImagePreparationClient.RunAsync(source, geometry, clone, progress, cancellation.Token, firmware, stockSha256), cancellation.Token);
             SetImageStatus(imagePreparation.Error is { } failure
                 ? $"{imagePreparation.State}. {failure}"
                 : imagePreparation.Adapted
@@ -449,6 +452,9 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         try
         {
             var firmware = SelectedFirmware;
+            var profile = DeploymentProfile;
+            var stockSha256 = receipt is { } recorded ? recorded.Challenge.Seal.StockSha256 :
+                ImagePreparationClient.StockPackageHash(IsStockProfile);
             SetPhysicalStatus("Identificando a edição da ISO…");
             var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token,
                 iso.Entry.LastInspection, firmware), cancellation.Token);
@@ -457,12 +463,12 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 {
                     var geometry = StorageVolumes.ObserveGeometry(disk);
                     geometry.Validate(firmware);
-                    return await ImagePreparationClient.ResolveArtifactsAsync(source, geometry, preparationProgress, cancellation.Token, firmware);
+                    return await ImagePreparationClient.ResolveArtifactsAsync(source, geometry, preparationProgress, cancellation.Token, firmware, stockSha256);
                 }, cancellation.Token)
                 : null;
             if (revision != storageSession.NotificationRevision)
                 throw new IOException("O Windows registrou uma mudança de disco. Selecione o SSD novamente.");
-            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow, firmware);
+            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow, firmware, stockSha256);
             string rawPath = artifacts?.Raw ?? receipt!.Value.RawPath;
             SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
                 "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
@@ -481,7 +487,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                         artifacts is null || challenge.Seal != artifacts.Seal || challenge.SparseManifestSha256 is null)
                         return false;
                     string firmwareLabel = firmware == Domain.Firmware.Uefi ? "UEFI/GPT" : "Legacy/MBR";
-                    string strategy = $"{source.Edition.Name} x64 · {firmwareLabel} · Windows básico";
+                    string strategy = $"{source.Edition.Name} x64 · {firmwareLabel} · {profile}";
                     var description = $"SSD externo: {disk.Model} · {challenge.Geometry.Bytes:N0} bytes\n" +
                         $"Identidade: {challenge.Identity.Source} · final da série ou WWN {challenge.Identity.SerialSuffix}\n" +
                         $"Identificador da sessão: {challenge.Identity.Key[..12]}\n" +

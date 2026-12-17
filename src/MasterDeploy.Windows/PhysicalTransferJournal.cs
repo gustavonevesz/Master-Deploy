@@ -42,7 +42,7 @@ internal sealed class PhysicalWritePermit : IDisposable
             plan.Target.IsOffline != false || plan.Target.IsReadOnly != false ||
             !string.Equals(plan.Target.Bus, "USB", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("A autorização não pode abranger um disco crítico ou inconclusivo.");
-        image.Validate(plan.Source, observed, seal.ImageSha256, plan.BootFirmware);
+        image.Validate(plan.Source, observed, seal.ImageSha256, plan.BootFirmware, plan.StockSha256);
         DemandLiveIdentity();
     }
 

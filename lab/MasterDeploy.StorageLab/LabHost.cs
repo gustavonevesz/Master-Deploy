@@ -12,7 +12,7 @@ internal static partial class LabHost
 {
     internal static async Task<string> RunAsync(string emulator, string iso, string artifacts, int? imageIndex = null,
         bool swapDuringApply = false, bool useWinPeImage = false, bool copyImage = false, CloneSource? clone = null, DeploymentImageSpec? legacy = null, bool useWhpx = false,
-        AdaptationSource? adaptation = null)
+        AdaptationSource? adaptation = null, StockSeed? stock = null)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         iso = RequireLocalFile(iso, ".iso");
@@ -31,6 +31,8 @@ internal static partial class LabHost
         if (adaptation is not null)
             await ImageToolAsync(emulator, ["create", "-f", "qcow2", "-F", "qcow2", "-b", adaptation.File,
                 targetDisk, adaptation.Plan.WorkspaceBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        else if (stock?.BaseImage is { } stockBase)
+            await ImageToolAsync(emulator, ["create", "-f", "qcow2", "-F", "qcow2", "-b", stockBase, targetDisk]);
         else if (usesQcow)
             await CreateDeployDiskAsync(emulator, targetDisk, capacity);
         else
@@ -53,8 +55,10 @@ internal static partial class LabHost
             guestCommand = $"guest-{(legacy.BootFirmware == Firmware.Uefi ? "uefi" : "legacy")} {legacy.ImageIndex} {capacity}";
         if (adaptation is not null)
             guestCommand = $"guest-adapt {adaptation.Plan.Master.Bytes} {capacity}";
+        if (stock?.BaseImage is not null)
+            guestCommand = $"guest-stock {(legacy!.BootFirmware == Firmware.Uefi ? "uefi" : "legacy")} {capacity}";
         Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage,
-            clone is null ? null : JsonSerializer.Serialize(clone.Ranges));
+            clone is null ? null : JsonSerializer.Serialize(clone.Ranges), stock?.Archive);
         var traceDisk = PathInRun("trace.raw");
         CreateTraceDisk(traceDisk);
 
@@ -105,7 +109,7 @@ internal static partial class LabHost
         {
             await monitor.ConnectAsync();
             Task CaptureStatus() => monitor.ExecuteAsync("screendump", new { filename = "boot-status.ppm" });
-            if (deploying && adaptation is null)
+            if (deploying && adaptation is null && stock?.BaseImage is null)
             {
                 await WaitForGuestAsync(process, traceDisk, "DEPLOY:apply-start", TimeSpan.FromMinutes(12), CaptureStatus, artifacts);
                 Console.WriteLine("O DISM iniciou a aplicação da imagem na VM.");
@@ -175,6 +179,18 @@ internal static partial class LabHost
                 failure = error.Message;
             }
         }
+        if (guestPassed && stock?.BaseImage is not null)
+        {
+            try
+            {
+                await FlattenStockAsync(emulator, targetDisk, capacity, run);
+            }
+            catch (Exception error)
+            {
+                guestPassed = false;
+                failure = error.Message;
+            }
+        }
         var after = diskFiles.Select(Hash).ToArray();
         var reportDisks = diskFiles.Select((file, index) => new
         {
@@ -222,7 +238,9 @@ internal static partial class LabHost
                 failure = error.Message;
             }
         }
-        string[] markers = adaptation is not null
+        string[] markers = stock?.BaseImage is not null
+            ? ["LAB:system-blocked", "DEPLOY:stock-staged", "DEPLOY:prepared"]
+            : adaptation is not null
             ? ["LAB:system-blocked", "DEPLOY:adapt-layout-exit 0", "DEPLOY:bcdboot-exit 0", "DEPLOY:bootsect-exit 0",
                 "DEPLOY:recovery-exit 0", "DEPLOY:recovery-type-exit 0", "DEPLOY:prepared"]
             : legacy?.BootFirmware == Firmware.Uefi
@@ -234,6 +252,7 @@ internal static partial class LabHost
             : ["LAB:system-blocked", "CLONE:copied"];
         bool success = guestPassed && layoutVerified != false && sectorsVerified != false && process.ExitCode == 0 && reportDisks.All(disk => disk.MatchesExpectation) &&
             (!useWinPeImage || guestLog.Contains("DEPLOY:target-path-exit 0", StringComparison.Ordinal)) &&
+            (stock is null || guestLog.Contains("DEPLOY:stock-staged", StringComparison.Ordinal)) &&
             markers.All(token => guestLog.Contains(token, StringComparison.Ordinal));
         var report = new
         {
@@ -242,6 +261,7 @@ internal static partial class LabHost
                 : legacy is not null ? (legacy.BootFirmware == Firmware.Uefi ? "uefi" : "legacy") : deploying ? (swapDuringApply ? "deploy-swap" : "deploy") : "QEMU WinPE com imagens RAW descartáveis",
             VirtualBytes = usesQcow ? capacity : LabGuest.DiskBytes, LayoutVerified = layoutVerified,
             ImageIndex = imageIndex, IsoSha256 = legacy?.IsoSha256 ?? (deploying ? Hash(iso) : null),
+            StockSha256 = legacy?.StockSha256, StockBaseSha256 = stock?.BaseSha256,
             GoldenSource = adaptation is null ? null : new { adaptation.Sha256, VirtualBytes = adaptation.Plan.Master.Bytes },
             Source = clone is null ? null : new
             {

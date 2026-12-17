@@ -128,6 +128,9 @@ internal static partial class LabGuest
                 throw new IOException("A implantação não contém os arquivos de boot esperados.");
             ConfigureRecovery(target, script, VerifyVolumes, uefi);
         }
+        var stockArchive = StockArchive();
+        if (plannedBytes is not null && File.Exists(stockArchive))
+            StageStock(VerifyVolumes, stockArchive);
         WriteLog("DEPLOY:prepared");
         return 0;
     }

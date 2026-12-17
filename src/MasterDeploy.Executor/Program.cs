@@ -116,7 +116,7 @@ internal static class Program
                 throw new IOException(string.Join(" ", preflight.IdentificationIssues));
             var geometry = StorageVolumes.ObserveGeometry(plan.Target);
             var seal = ReadSeal(request.RawPath);
-            seal.Validate(media, geometry, seal.ImageSha256, plan.BootFirmware);
+            seal.Validate(media, geometry, seal.ImageSha256, plan.BootFirmware, plan.StockSha256);
 
             using var operation = PhysicalSectorWriter.OpenOperationLock();
             if (request.Receipt is { } receipt)

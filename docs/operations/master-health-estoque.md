@@ -28,7 +28,13 @@ Para os MSI aprovados, a referência é instalação sem reinício automático. 
 
 ## Provisionamento no Windows de destino
 
-O provisionador `scripts/Invoke-MasterHealthStock.ps1` é executado por um técnico depois do OOBE, no próprio destino. O instalador do Master Deploy e o executor físico permanecem independentes desta etapa. As associações do Chrome são importadas antes do primeiro login de Admin e Master. Para uma conta que já escolheu o navegador, use Aplicativos padrão no Windows. [Associações padrão do Windows](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-default-application-association-servicing-command-line-options)
+Em **Criar SSD**, selecione o destino, a ISO, Legacy/MBR ou UEFI/GPT e **Master Health Estoque**. O motor inclui o pacote da TI no Windows virtual, sela a imagem com o SHA-256 do pacote e usa o gravador físico existente. Quando há uma imagem básica compatível de capacidade exata, o motor inclui o pacote em uma cópia virtual e mantém o original intacto. A seleção do mesmo firmware, mídia, índice, capacidade e pacote reaproveita os artefatos Estoque já selados.
+
+No destino, inicialize pelo SSD e conclua o OOBE usando uma conta administrativa distinta de Master. Pode usar `Admin` como conta inicial. O primeiro login executa o provisionamento local e pede somente as senhas individuais das contas ainda ausentes. O primeiro login de Master instala o MicroSIP sob a conta padrão. Em caso de reinício pendente ou falha, entre novamente pela conta inicial para retomar usando os resultados já registrados. As associações do Chrome são importadas antes do primeiro login de Master e se aplicam a novos perfis. Para uma conta que já escolheu o navegador, use Aplicativos padrão no Windows. [Comandos de primeiro logon do Windows](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-firstlogoncommands-synchronouscommand) · [Associações padrão do Windows](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dism-default-application-association-servicing-command-line-options)
+
+### Preparação do pacote pela TI
+
+Na publicação, informe `-StockCatalog` e, se disponível, `-StockWallpaper` a `scripts/Publish-Desktop.ps1`. O catálogo e os binários ficam fora do Git. Use o MSI oficial/licenciado do cliente AnyDesk e o MSI do TeamViewer Full da conta corporativa. O instalador WinRAR precisa ser oficial, assinado e acompanhado da licença comercial autorizada. O pacote fica disponível offline no Windows de destino. O fluxo aplica as opções silenciosas do cliente, sem credenciais ou atribuição de acesso remoto. [AnyDesk CLI](https://support.anydesk.com/command-line-interface-for-windows) · [TeamViewer MSI](https://www.teamviewer.com/en/global/support/knowledge-base/teamviewer-remote/deployment/mass-deployment-user-guide/download-the-msi-installer-7-10/) · [WinRAR](https://www.rarlab.com/download.htm)
 
 O catálogo JSON da TI e os instaladores precisam estar no mesmo diretório confiável, com gravação restrita à TI. O catálogo é a aprovação dos arquivos, parâmetros e licenças. O script compara o SHA-256 e disponibiliza uma prévia de pacotes aprovados e pendentes. Um catálogo parcial permite provisionar e validar os itens disponíveis.
 
@@ -39,6 +45,8 @@ O catálogo JSON da TI e os instaladores precisam estar no mesmo diretório conf
 | `sha256` | SHA-256 aprovado do instalador |
 | `arguments` | Parâmetros silenciosos para o EXE, verificados para a versão exata. Os MSI usam `/qn /norestart` |
 | `configuration` e `configurationSha256` | Nome e SHA-256 do XML da TI, exigidos somente na integração opcional do Office Deployment Tool |
+
+Exemplos para diagnóstico pela TI no destino:
 
 ```powershell
 .\Invoke-MasterHealthStock.ps1 -InstallerManifest .\catalogo.json
@@ -63,4 +71,10 @@ Em `artifacts/uefi-qualification/stock-lab/screen-091200.png`, a releitura confi
 
 Os testes em Windows PowerShell 5.1 também exercitam a preservação do hosts, a execução com catálogo parcial ou vazio, a rejeição de caminho e hash divergentes, o XML opcional do Office e a rejeição de um nome de destino diferente.
 
-A liberação pelo botão **Criar SSD** depende da integração do perfil ao vínculo de cache e selo. A homologação dos clientes comerciais depende dos pacotes e licenças aprovados para WinRAR, AnyDesk e TeamViewer. O Office e o arquivo de papel de parede definitivo permanecem opcionais.
+A homologação dos clientes comerciais depende dos pacotes e licenças aprovados para WinRAR, AnyDesk e TeamViewer. O Office e o arquivo de papel de parede definitivo permanecem opcionais.
+
+## Integração ao Criar SSD
+
+A rodada virtual UEFI de 48 GiB adicionou o pacote de laboratório a um overlay do Windows básico existente. O convidado registrou `DEPLOY:stock-staged` e `DEPLOY:prepared`, sem etapa de aplicação do DISM. O motor consolidou o QCOW2, comparou o conteúdo do overlay e confirmou o layout GPT. Os discos virtuais de controle conservaram seus hashes. O intervalo registrado, contado do início da VM de preparação à aprovação do layout, foi 19 min 13 s. [Relatório do ensaio](../../artifacts/uefi-qualification/integrated-stock/run-20261217-122749-926676012f0549db92ad6d31846277f3/relatorio.json)
+
+O contrato de cache e do selo foi exercitado com 161 testes aprovados. A regressão distingue o RAW básico, o RAW Estoque e o RAW de outro pacote. A rodada física consolidada está no [roteiro de homologação](../testing/qualification.md#ensaio-consolidado--uefi-e-master-health-estoque).

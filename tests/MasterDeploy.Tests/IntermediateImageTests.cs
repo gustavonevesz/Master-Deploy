@@ -49,12 +49,19 @@ public sealed class IntermediateImageTests
             Source.Sha256, Source.Edition.Index, "raw");
         var oldFormat = JsonSerializer.SerializeToNode(seal)!.AsObject();
         oldFormat.Remove(nameof(SectorImageSeal.BootFirmware));
+        oldFormat.Remove(nameof(SectorImageSeal.StockSha256));
         var restored = oldFormat.Deserialize<SectorImageSeal>()!;
         Assert.Equal(Firmware.Legacy, restored.BootFirmware);
+        Assert.Null(restored.StockSha256);
         Assert.Throws<InvalidDataException>(() => restored.Validate(Source, Geometry, restored.ImageSha256, Firmware.Uefi));
         var uefi = seal with { BootFirmware = Firmware.Uefi };
         uefi.Validate(Source, Geometry, uefi.ImageSha256, Firmware.Uefi);
         Assert.Throws<InvalidDataException>(() => uefi.Validate(Source, Geometry, uefi.ImageSha256));
+        string stockHash = new('E', 64);
+        var stock = uefi with { StockSha256 = stockHash };
+        stock.Validate(Source, Geometry, stock.ImageSha256, Firmware.Uefi, stockHash);
+        Assert.Throws<InvalidDataException>(() => stock.Validate(Source, Geometry, stock.ImageSha256, Firmware.Uefi));
+        Assert.Throws<InvalidDataException>(() => uefi.Validate(Source, Geometry, uefi.ImageSha256, Firmware.Uefi, stockHash));
     }
 
     [Fact]
@@ -94,6 +101,12 @@ public sealed class IntermediateImageTests
                 Geometry, CancellationToken.None));
             Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source,
                 Geometry with { Bytes = Geometry.Bytes + 512 }, CancellationToken.None));
+            string package = new('E', 64);
+            Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None, stockSha256: package));
+            File.WriteAllText(Path.Combine(folder, "sectors.json"), JsonSerializer.Serialize(seal with { StockSha256 = package }));
+            Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None));
+            Assert.NotNull(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None, stockSha256: package));
+            Assert.Null(ImagePreparationClient.FindArtifacts(root.FullName, Source, Geometry, CancellationToken.None, stockSha256: new string('F', 64)));
         }
         finally { root.Delete(recursive: true); }
     }
@@ -418,6 +431,61 @@ public sealed class IntermediateImageTests
                 File.SetAttributes(file, FileAttributes.Normal);
             if (derivedFile is not null && File.Exists(derivedFile))
                 File.SetAttributes(derivedFile, FileAttributes.Normal);
+            cache.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task StockSeedsTheCompatibleBasicImageAndReusesOnlyTheSameBundle()
+    {
+        var cache = Directory.CreateTempSubdirectory("md-stock-");
+        try
+        {
+            string stockHash = new('E', 64);
+            byte[] header = new byte[104];
+            "QFI"u8.CopyTo(header);
+            header[3] = 0xfb;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(24), Geometry.Bytes);
+            string imageHash = Convert.ToHexString(SHA256.HashData(header));
+            string Seed(DirectoryInfo session, string? bundle)
+            {
+                var folder = session.CreateSubdirectory("run-seed").FullName;
+                File.WriteAllBytes(Path.Combine(folder, "target.qcow2"), header);
+                File.WriteAllText(Path.Combine(folder, "relatorio.json"), JsonSerializer.Serialize(new
+                {
+                    Mode = "uefi", Success = true, LayoutVerified = true, VirtualBytes = Geometry.Bytes,
+                    IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, StockSha256 = bundle,
+                    Disks = new[] { new { File = "target.qcow2", AfterSha256 = imageHash } }
+                }));
+                return folder;
+            }
+            var basicSession = cache.CreateSubdirectory("basic");
+            var basic = Seed(basicSession, null);
+            File.WriteAllText(Path.Combine(basicSession.FullName, "operation.json"),
+                JsonSerializer.Serialize(new { Directory = basicSession.FullName, PreparedImage = basic }));
+            var session = cache.CreateSubdirectory("corporate");
+            var spec = new DeploymentImageSpec(Geometry, Source.Edition.Index, Source.Sha256, Firmware.Uefi, stockHash);
+            var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
+                session.FullName, true, (_, _, args, _, _) =>
+                {
+                    Assert.Equal("uefi-whpx", args[0]);
+                    Assert.Equal(new[] { "stock.zip", stockHash, Path.Combine(basic, "target.qcow2"), imageHash }, args[7..]);
+                    return Task.FromResult($"MD|result|{Seed(session, stockHash)}");
+                }, new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
+            Assert.Null(result.Error);
+            Assert.NotEqual(basic, result.PreparedImage);
+            Assert.Equal(header, File.ReadAllBytes(Path.Combine(basic, "target.qcow2")));
+            var reuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
+                cache.CreateSubdirectory("reuse").FullName, true, (_, _, _, _, _) => throw new InvalidOperationException(),
+                new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
+            Assert.True(reuse.Reused);
+            Assert.Equal(result.PreparedImage, reuse.PreparedImage);
+        }
+        finally
+        {
+            foreach (var file in cache.EnumerateFiles("*.qcow2", SearchOption.AllDirectories))
+                file.Attributes = FileAttributes.Normal;
             cache.Delete(recursive: true);
         }
     }

@@ -18,11 +18,25 @@ internal static class ImagePreparationClient
 {
     private static readonly string RunRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy", "ImageRuns");
+    private static string StockPath => Path.Combine(AppContext.BaseDirectory, "Engine", "stock.zip");
+
+    internal static string? StockPackageHash(bool stock)
+    {
+        if (!stock)
+            return null;
+        if (!File.Exists(StockPath))
+            throw new IOException("Esta distribuição precisa do pacote Estoque aprovado pela TI.");
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "build-manifest.json")));
+        return manifest.RootElement.GetProperty("Components").EnumerateArray()
+            .Where(item => item.GetProperty("Path").GetString() == "Engine/stock.zip")
+            .Select(item => item.GetProperty("Sha256").GetString()).SingleOrDefault()
+            ?? throw new IOException("O manifesto da instalação precisa identificar o pacote Estoque.");
+    }
 
     internal static async Task<DeploymentArtifacts> ResolveArtifactsAsync(DeploymentSource source, DiskGeometry geometry,
-        IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy)
+        IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
-        var cached = FindArtifacts(RunRoot, source, geometry, token, firmware);
+        var cached = FindArtifacts(RunRoot, source, geometry, token, firmware, stockSha256);
         if (cached is { HasMap: true } found)
         {
             progress.Report("RAW e mapa encontrados no cache. Conferindo no auxiliar.");
@@ -35,7 +49,7 @@ internal static class ImagePreparationClient
         var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
         if (cached is null)
         {
-            var prepared = await RunCoreAsync(source, geometry, false, progress, token, engine, firmware).ConfigureAwait(false);
+            var prepared = await RunCoreAsync(source, geometry, false, progress, token, engine, firmware, stockSha256).ConfigureAwait(false);
             if (prepared is not { State: "Preparação concluída", PreparedImage: { } image })
             {
                 token.ThrowIfCancellationRequested();
@@ -44,7 +58,7 @@ internal static class ImagePreparationClient
             // Keep incomplete exports out of prepared-image directories and publish the seal last.
             var output = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
             await ExecuteAsync(runner, output, ["materialize-raw", qemu, image, output], progress, token).ConfigureAwait(false);
-            cached = ReadArtifacts(output, source, geometry, firmware) ?? throw new IOException("O motor não entregou o RAW selado.");
+            cached = ReadArtifacts(output, source, geometry, firmware, stockSha256) ?? throw new IOException("O motor não entregou o RAW selado.");
         }
 
         progress.Report("Gerando o mapa de blocos do RAW…");
@@ -59,12 +73,12 @@ internal static class ImagePreparationClient
             File.Move(temporary, cached.Map, overwrite: true);
         }
         finally { File.Delete(temporary); }
-        return ReadArtifacts(directory, source, geometry, firmware) is { HasMap: true } complete
+        return ReadArtifacts(directory, source, geometry, firmware, stockSha256) is { HasMap: true } complete
             ? complete : throw new IOException("O motor não entregou o mapa compatível.");
     }
 
     internal static DeploymentArtifacts? FindArtifacts(string root, DeploymentSource source, DiskGeometry geometry,
-        CancellationToken token, Firmware firmware = Firmware.Legacy)
+        CancellationToken token, Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
         if (!Directory.Exists(root))
             return null;
@@ -77,7 +91,7 @@ internal static class ImagePreparationClient
                 continue;
             foreach (var folder in Directory.EnumerateDirectories(session, "run-*").Prepend(session))
             {
-                if (ReadArtifacts(folder, source, geometry, firmware) is not { } artifacts)
+                if (ReadArtifacts(folder, source, geometry, firmware, stockSha256) is not { } artifacts)
                     continue;
                 if (artifacts.HasMap)
                     return artifacts;
@@ -87,7 +101,8 @@ internal static class ImagePreparationClient
         return withoutMap;
     }
 
-    private static DeploymentArtifacts? ReadArtifacts(string folder, DeploymentSource source, DiskGeometry geometry, Firmware firmware)
+    private static DeploymentArtifacts? ReadArtifacts(string folder, DeploymentSource source, DiskGeometry geometry, Firmware firmware,
+        string? stockSha256)
     {
         string raw = Path.Combine(folder, "sectors.raw");
         string metadata = Path.ChangeExtension(raw, ".json");
@@ -105,7 +120,7 @@ internal static class ImagePreparationClient
             var seal = JsonSerializer.Deserialize<SectorImageSeal>(sealFile, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             if (seal is null || new FileInfo(raw).Length != geometry.Bytes)
                 return null;
-            seal.Validate(source, geometry, seal.ImageSha256, firmware);
+            seal.Validate(source, geometry, seal.ImageSha256, firmware, stockSha256);
             return new(raw, map, seal, IsCompatibleMap(map, seal, geometry));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -161,17 +176,17 @@ internal static class ImagePreparationClient
     }
 
     internal static async Task<ImagePreparation> RunAsync(DeploymentSource source, DiskGeometry geometry, bool validateClone,
-        IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy)
+        IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
         VerifyEngine(engine);
-        return await RunCoreAsync(source, geometry, validateClone, progress, token, engine, firmware).ConfigureAwait(false);
+        return await RunCoreAsync(source, geometry, validateClone, progress, token, engine, firmware, stockSha256).ConfigureAwait(false);
     }
 
     private static async Task<ImagePreparation> RunCoreAsync(DeploymentSource source, DiskGeometry geometry, bool validateClone,
-        IProgress<string> progress, CancellationToken token, string engine, Firmware firmware)
+        IProgress<string> progress, CancellationToken token, string engine, Firmware firmware, string? stockSha256)
     {
-        var spec = new DeploymentImageSpec(geometry, source.Edition.Index, source.Sha256, firmware);
+        var spec = new DeploymentImageSpec(geometry, source.Edition.Index, source.Sha256, firmware, stockSha256);
         spec.Validate();
         var runner = Path.Combine(engine, "Runner", "MasterDeploy.StorageLab.exe");
         var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
@@ -185,24 +200,28 @@ internal static class ImagePreparationClient
                     return;
                 long free = new DriveInfo(Path.GetPathRoot(RunRoot)!).AvailableFreeSpace;
                 ValidateFreeSpace(free, source.Bytes, copies);
-            }).ConfigureAwait(false);
+            }, stockSha256 is null ? null : StockPath).ConfigureAwait(false);
     }
 
     internal static async Task<ImagePreparation> RunWorkflowAsync(DeploymentSource source, DeploymentImageSpec spec,
         bool validateClone, string runner, string qemu, string root, bool whpx,
         Func<string, string, string[], IProgress<string>, CancellationToken, Task<string>> execute,
-        IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<int>? checkSpace = null)
+        IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<int>? checkSpace = null,
+        string? stockPath = null)
     {
         var run = new ImagePreparation(root, "Em execução", null, null, null, null);
         Save(run);
         try
         {
             using var master = cacheRoot is null ? null : await FindMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
+            using var stockBase = spec.StockSha256 is not null && master is null && cacheRoot is not null
+                ? await FindMasterAsync(cacheRoot, root, spec with { StockSha256 = null }, progress, token, exactCapacity: true).ConfigureAwait(false)
+                : null;
             bool adapt = master is not null && master.Bytes != spec.Geometry.Bytes;
             using var cachedDerivative = adapt && cacheRoot is not null
                 ? await FindMasterAsync(cacheRoot, root, spec, progress, token, master).ConfigureAwait(false) : null;
             bool resize = adapt && cachedDerivative is null;
-            checkSpace?.Invoke((master is null ? 1 : 0) + (resize ? 2 : 0) + (validateClone ? 1 : 0));
+            checkSpace?.Invoke((master is null ? stockBase is null ? 1 : 2 : 0) + (resize ? 2 : 0) + (validateClone ? 1 : 0));
             string prepared;
             if (master is not null)
             {
@@ -224,10 +243,14 @@ internal static class ImagePreparationClient
             }
             else
             {
-                var output = await execute(runner, root,
-                    [spec.BootFirmware == Firmware.Uefi ? (whpx ? "uefi-whpx" : "uefi") : (whpx ? "legacy-whpx" : "legacy"),
-                        qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256],
-                    progress, token).ConfigureAwait(false);
+                var command = spec.BootFirmware == Firmware.Uefi ? "uefi" : "legacy";
+                if (whpx)
+                    command += "-whpx";
+                string[] arguments = [command, qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256];
+                if (spec.StockSha256 is { } stockHash)
+                    arguments = [.. arguments, stockPath ?? throw new IOException("O pacote Estoque é obrigatório."), stockHash,
+                        stockBase is null ? "" : Path.Combine(stockBase.Directory, "target.qcow2"), stockBase?.Sha256 ?? ""];
+                var output = await execute(runner, root, arguments, progress, token).ConfigureAwait(false);
                 prepared = ReadResult(output, root);
                 run = run with { PreparedImage = prepared, GoldenImage = prepared };
             }
@@ -289,7 +312,7 @@ internal static class ImagePreparationClient
     }
 
     private static async Task<MasterImage?> FindMasterAsync(string cacheRoot, string current, DeploymentImageSpec spec,
-        IProgress<string> progress, CancellationToken token, MasterImage? golden = null)
+        IProgress<string> progress, CancellationToken token, MasterImage? golden = null, bool exactCapacity = false)
     {
         spec.Validate();
         RequireLocalEntry(cacheRoot);
@@ -327,7 +350,8 @@ internal static class ImagePreparationClient
                 if (data.GetProperty("Mode").GetString() != (spec.BootFirmware == Firmware.Uefi ? "uefi" : "legacy") ||
                     !data.GetProperty("Success").GetBoolean() || !data.GetProperty("LayoutVerified").GetBoolean() ||
                     data.GetProperty("ImageIndex").GetInt32() != spec.ImageIndex ||
-                    !string.Equals(data.GetProperty("IsoSha256").GetString(), spec.IsoSha256, StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(data.GetProperty("IsoSha256").GetString(), spec.IsoSha256, StringComparison.OrdinalIgnoreCase) ||
+                    (data.TryGetProperty("StockSha256", out var stock) ? stock.GetString() : null) != spec.StockSha256)
                     continue;
                 long bytes = data.GetProperty("VirtualBytes").GetInt64();
                 if (golden is not null &&
@@ -335,7 +359,7 @@ internal static class ImagePreparationClient
                      lineage.ValueKind != JsonValueKind.Object ||
                      !string.Equals(lineage.GetProperty("Sha256").GetString(), golden.Sha256, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                if (spec.BootFirmware == Firmware.Uefi && bytes != spec.Geometry.Bytes)
+                if ((spec.BootFirmware == Firmware.Uefi || spec.StockSha256 is not null || exactCapacity) && bytes != spec.Geometry.Bytes)
                     continue;
                 (spec.Geometry with { Bytes = bytes }).Validate(spec.BootFirmware);
                 var expected = data.GetProperty("Disks").EnumerateArray()

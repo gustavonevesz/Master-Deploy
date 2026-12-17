@@ -11,7 +11,7 @@ public sealed record WindowsEdition(int Index, string Name, string EditionId, in
 public sealed record DeploymentSource(string Path, string Sha256, long Bytes, string Image, WindowsEdition Edition);
 
 public sealed record PhysicalPlan(Guid Id, DiskSnapshot Target, DeploymentSource Source, DateTimeOffset RequestedAt,
-    Firmware BootFirmware = Firmware.Legacy)
+    Firmware BootFirmware = Firmware.Legacy, string? StockSha256 = null)
 {
     public const long SystemBytes = 500L << 20;
     public const long RecoveryBytes = 2L << 30;
@@ -53,6 +53,8 @@ public sealed record PhysicalPlan(Guid Id, DiskSnapshot Target, DeploymentSource
         if (Id == Guid.Empty || Id != session || RequestedAt > now || now - RequestedAt >= TimeSpan.FromMinutes(5))
             throw new InvalidOperationException("A autorização expirou ou pertence a outra sessão. Revise o plano novamente.");
         _ = PreviewLayout(Target.Size, BootFirmware);
+        if (StockSha256 is not null && !SectorImageSeal.IsSha256(StockSha256))
+            throw new InvalidDataException("O perfil Estoque exige a identificação do pacote.");
         if (!Source.Edition.IsWindows10ProX64 || Source.Edition.Index <= 0 ||
             Source.Bytes <= 0 || Source.Sha256 is not { Length: 64 } || !Source.Sha256.All(Uri.IsHexDigit) ||
             Source.Image is not (@"sources\install.wim" or @"sources\install.esd"))

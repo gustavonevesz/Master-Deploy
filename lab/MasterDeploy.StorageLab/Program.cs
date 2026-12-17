@@ -38,18 +38,21 @@ internal static class Program
                     LabHost.RunCloneAsync(qemu, windowsIso, artifacts, deployment, args[0] == "clone-swap")
                         .GetAwaiter().GetResult();
                     return 0;
-                case ["legacy" or "legacy-whpx" or "uefi" or "uefi-whpx", var qemu, var iso, var workspace, var indexText, var bytesText, var hash]
-                    when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
+                case ["legacy" or "legacy-whpx" or "uefi" or "uefi-whpx", var qemu, var iso, var workspace, var indexText, var bytesText, var hash, ..]
+                    when args.Length is 7 or 11 && int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
                     var spec = new MasterDeploy.Application.DeploymentImageSpec(new(selectedBytes, 512, 512, 0), selectedIndex, hash,
-                        args[0].StartsWith("uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy);
+                        args[0].StartsWith("uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy, args.Length == 11 ? args[8] : null);
                     spec.Validate();
                     iso = Path.GetFullPath(iso);
                     using (var source = LabHost.OpenSequentialRead(iso))
                     {
                         if (Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source)) != hash)
                             throw new IOException("A ISO mudou depois da pré-verificação.");
-                        LabHost.RunAsync(qemu, iso, workspace, imageIndex: spec.ImageIndex, legacy: spec,
-                            useWhpx: args[0].EndsWith("-whpx", StringComparison.Ordinal)).GetAwaiter().GetResult();
+                        var whpx = args[0].EndsWith("-whpx", StringComparison.Ordinal);
+                        if (spec.StockSha256 is null)
+                            LabHost.RunAsync(qemu, iso, workspace, imageIndex: spec.ImageIndex, legacy: spec, useWhpx: whpx).GetAwaiter().GetResult();
+                        else
+                            LabHost.RunStockAsync(qemu, iso, workspace, spec, whpx, args[7], args[9], args[10]).GetAwaiter().GetResult();
                     }
                     return 0;
                 case ["adapt" or "adapt-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText]
@@ -64,6 +67,8 @@ internal static class Program
                     when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
                     return LabGuest.Deploy(selectedIndex, plannedBytes: selectedBytes,
                         firmware: args[0] == "guest-uefi" ? Firmware.Uefi : Firmware.Legacy);
+                case ["guest-stock", "legacy" or "uefi", var stockBytes] when long.TryParse(stockBytes, out var stockCapacity):
+                    return LabGuest.StageStockOnPreparedImage(stockCapacity, args[1] == "uefi" ? Firmware.Uefi : Firmware.Legacy);
                 case ["clone-whpx", var qemu, var windowsIso, var workspace, var deployment]:
                     LabHost.RunCloneAsync(qemu, windowsIso, workspace, deployment, swap: false, useWhpx: true)
                         .GetAwaiter().GetResult();
@@ -110,7 +115,7 @@ internal static class Program
         }
     }
 
-    internal static void BuildSeedIso(string path, string guestCommand, bool includeFixtures, string? extentMap = null)
+    internal static void BuildSeedIso(string path, string guestCommand, bool includeFixtures, string? extentMap = null, string? stockArchive = null)
     {
         const string unattended = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -156,6 +161,8 @@ internal static class Program
         }
         if (extentMap is not null)
             builder.AddFile("EXTENTS.TXT", System.Text.Encoding.UTF8.GetBytes(extentMap));
+        if (stockArchive is not null)
+            builder.AddFile("STOCK.ZIP", stockArchive);
         builder.Build(path);
     }
 }

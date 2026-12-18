@@ -118,6 +118,26 @@ O botão Criar SSD foi acionado às 16:22:57, com Windows 10 Pro x64 índice 4, 
 
 A falta de espaço foi tratada com autorização do operador para remover apenas discos virtuais descartáveis de ensaios anteriores. Os relatórios, mestres atuais, RAWs selados e versões instaladas foram preservados. Foram removidos quatro clones da matriz de capacidades, três QCOW2 de laboratório antigos e dois discos de VMs de ensaio Estoque (`stock-lab/stock-trial.qcow2` e `integrated-stock/boot-stock-whpx-resume-20261217-142850/trial.qcow2`), mantendo evidências e logs. A alteração de espaço observada durante o selamento permanece sem causa confirmada. O auxiliar solicitou UAC após o preparo, mas o Windows registrou recusa às 17:34:54. Nenhuma gravação física foi iniciada. A próxima execução deve reutilizar diretamente o RAW e o mapa, confirmar novamente a identidade ATA e obter autorização da gravação exclusivamente no KingFast.
 
+### Gravação física 0.1.18 · KingFast UEFI Estoque
+
+Ainda em 18/12/2026, o operador autorizou explicitamente a gravação exclusiva do KingFast ATA final 0012, firmware T0219B0, capacidade 120.034.123.776 bytes. A 0.1.18 instalada, commit `654431f`, executou Criar SSD às 18:01:15 e reutilizou o RAW e mapa selados acima. O auxiliar confirmou ATA IDENTIFY, chave nativa `12093E7E0EB18A6413F6FC72DD69980CFCEAB1119350088B3EA3ECC698D8C599`, geometria 512/512, alinhamento 0, hashes autorizados e proteção do disco interno. O diário persistente da operação `fa6ff819-6d0f-4c61-adb0-2e3ac8715a36` encontra-se em `C:/Program Files/Master Deploy/PhysicalTransfers/fa6ff8196d0f4c61adb02e3ac8715a36.jsonl`.
+
+| Etapa | Medição |
+| --- | --- |
+| Clique até validação privilegiada, incluindo UAC e confirmação | 1 min 43 s |
+| Validação do RAW e mapa antes do lock | 12 min 55 s |
+| Gravação inteligente, inspeção das lacunas, limpeza necessária e flush | 11 min 33 s |
+| Releitura dos bytes gravados após flush | 1 min 48 s |
+| Clique até conclusão | 27 min 59 s |
+| Bytes escritos e relidos após flush | 11.888.320.512 |
+| Dados do mapa | 11.740.798.976 |
+| Limpeza de resíduos | 147.521.536 bytes |
+| Lacunas verificadas como zero antes do flush e preservadas | 108.145.803.264 bytes |
+| Taxa efetiva média da fase de gravação/inspeção/flush | 17,15 MB/s |
+| Taxa média dos dados até a primeira limpeza (inclui procura da primeira faixa residual) | 47,56 MB/s |
+
+O diário registra flush concluído às 18:27:27 e releitura concluída às 18:29:15, sem falha. O auxiliar encerrou, e a interface informou que o SSD pode ser ejetado. O Kingston interno continuou marcado como boot e sistema. A releitura integral independente não foi repetida. Em relação ao ensaio 0.1.16 Legacy básico, o tempo do clique até liberação caiu de 33 min 41 s para 27 min 59 s e a verificação após flush de 9 min 18 s para 1 min 48 s. Os perfis e o conteúdo anterior no destino diferem. A aprovação da inicialização física UEFI, do OOBE e do provisionamento automático Estoque permanece condicionada ao resultado no computador de destino.
+
 Use o pacote local `0.1.17-04d5f8782f0b-estoque-e85a3f410c1a` de `artifacts/releases`. Após a autorização de instalação, publique-o pelo instalador protegido existente e inicie o executável da pasta de versão 0.1.17. Preserve o atalho operacional da 0.1.16 até o aceite físico.
 
 1. Reserve uma bancada isolada e identifique em leitura o único SSD externo descartável. Registre identidade nativa parcialmente mascarada no relatório, capacidade exata, setores e adaptador. Confirme a proteção do disco da estação. Use a candidata Estoque com os pacotes disponíveis e guarde a 0.1.16 operacional para uso diário. Registre Office, WinRAR, AnyDesk e TeamViewer como pendentes enquanto os arquivos ou licenças estiverem indisponíveis. A autorização da gravação deve identificar este SSD e ocorrer para o selo apresentado pela interface.

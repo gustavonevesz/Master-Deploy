@@ -55,14 +55,14 @@ internal static class Program
                             LabHost.RunStockAsync(qemu, iso, workspace, spec, whpx, args[7], args[9], args[10]).GetAwaiter().GetResult();
                     }
                     return 0;
-                case ["adapt" or "adapt-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText]
+                case ["adapt" or "adapt-whpx" or "adapt-uefi" or "adapt-uefi-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText]
                     when long.TryParse(targetText, out var targetBytes) && int.TryParse(indexText, out var targetIndex):
                     LabHost.AdaptAsync(qemu, iso, workspace, master,
-                        new(new(targetBytes, 512, 512, 0), targetIndex, isoHash), args[0] == "adapt-whpx").GetAwaiter().GetResult();
+                        new(new(targetBytes, 512, 512, 0), targetIndex, isoHash, args[0].StartsWith("adapt-uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy), args[0].EndsWith("-whpx", StringComparison.Ordinal)).GetAwaiter().GetResult();
                     return 0;
-                case ["guest-adapt", var masterText, var targetText]
+                case ["guest-adapt" or "guest-adapt-uefi", var masterText, var targetText]
                     when long.TryParse(masterText, out var masterBytes) && long.TryParse(targetText, out var targetBytes):
-                    return LabGuest.ResizeLegacy(new(new(masterBytes, 512, 512, 0), new(targetBytes, 512, 512, 0)));
+                    return LabGuest.ResizeLegacy(new(new(masterBytes, 512, 512, 0), new(targetBytes, 512, 512, 0)), args[0] == "guest-adapt-uefi" ? Firmware.Uefi : Firmware.Legacy);
                 case ["guest-legacy" or "guest-uefi", var indexText, var bytesText]
                     when int.TryParse(indexText, out var selectedIndex) && long.TryParse(bytesText, out var selectedBytes):
                     return LabGuest.Deploy(selectedIndex, plannedBytes: selectedBytes,

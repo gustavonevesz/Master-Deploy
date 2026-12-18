@@ -54,7 +54,7 @@ internal static partial class LabHost
         if (legacy is not null)
             guestCommand = $"guest-{(legacy.BootFirmware == Firmware.Uefi ? "uefi" : "legacy")} {legacy.ImageIndex} {capacity}";
         if (adaptation is not null)
-            guestCommand = $"guest-adapt {adaptation.Plan.Master.Bytes} {capacity}";
+            guestCommand = $"{(legacy!.BootFirmware == Firmware.Uefi ? "guest-adapt-uefi" : "guest-adapt")} {adaptation.Plan.Master.Bytes} {capacity}";
         if (stock?.BaseImage is not null)
             guestCommand = $"guest-stock {(legacy!.BootFirmware == Firmware.Uefi ? "uefi" : "legacy")} {capacity}";
         Program.BuildSeedIso(PathInRun("lab-control.iso"), guestCommand, copyImage,
@@ -241,7 +241,7 @@ internal static partial class LabHost
         string[] markers = stock?.BaseImage is not null
             ? ["LAB:system-blocked", "DEPLOY:stock-staged", "DEPLOY:prepared"]
             : adaptation is not null
-            ? ["LAB:system-blocked", "DEPLOY:adapt-layout-exit 0", "DEPLOY:bcdboot-exit 0", "DEPLOY:bootsect-exit 0",
+            ? ["LAB:system-blocked", "DEPLOY:adapt-layout-exit 0", "DEPLOY:bcdboot-exit 0", legacy?.BootFirmware == Firmware.Uefi ? "DEPLOY:bcd-exit 0" : "DEPLOY:bootsect-exit 0",
                 "DEPLOY:recovery-exit 0", "DEPLOY:recovery-type-exit 0", "DEPLOY:prepared"]
             : legacy?.BootFirmware == Firmware.Uefi
                 ? ["LAB:system-blocked", "DEPLOY:partitions-exit 0", "DEPLOY:apply-exit 0", "DEPLOY:bcdboot-exit 0",

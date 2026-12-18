@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MasterDeploy.Application;
+using MasterDeploy.Domain;
 
 namespace MasterDeploy.StorageLab;
 
@@ -17,10 +18,13 @@ internal static partial class LabHost
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(master), "relatorio.json"), ".json");
         using var report = JsonDocument.Parse(await File.ReadAllTextAsync(reportPath));
         var data = report.RootElement;
-        if (data.GetProperty("Mode").GetString() != "legacy" || !data.GetProperty("Success").GetBoolean() ||
+        var mode = target.BootFirmware == Firmware.Uefi ? "uefi" : "legacy";
+        if (data.GetProperty("Mode").GetString() != mode || !data.GetProperty("Success").GetBoolean() ||
             !data.GetProperty("LayoutVerified").GetBoolean() || data.GetProperty("ImageIndex").GetInt32() != target.ImageIndex ||
             !string.Equals(data.GetProperty("IsoSha256").GetString(), target.IsoSha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("O mestre não pertence ao perfil Legacy autorizado.");
+            throw new InvalidDataException("O mestre não pertence ao perfil autorizado.");
+        if ((data.TryGetProperty("StockSha256", out var stock) ? stock.GetString() : null) != target.StockSha256)
+            throw new InvalidDataException("O perfil Estoque do mestre diverge do destino.");
         using var media = OpenSequentialRead(RequireLocalFile(iso, ".iso"));
         var volume = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(artifacts))!);
         if (volume.AvailableFreeSpace < DeploymentImageSpec.RequiredTemporaryBytes(media.Length, includeClone: true))
@@ -29,6 +33,8 @@ internal static partial class LabHost
             throw new IOException("A ISO do ambiente de adaptação mudou depois da inspeção.");
         var layout = new LegacyResizePlan(new(data.GetProperty("VirtualBytes").GetInt64(), 512, 512, 0), target.Geometry);
         _ = layout.WindowsDeltaMiB();
+        if (target.BootFirmware == Firmware.Uefi && layout.Target.Bytes < layout.Master.Bytes)
+            throw new InvalidOperationException("A adaptação GPT permite apenas expansão nesta versão.");
         if (layout.Master.Bytes == layout.Target.Bytes)
             throw new InvalidOperationException("A capacidade do mestre já corresponde ao destino.");
         var path = RequireLocalFile(Path.Combine(Path.GetDirectoryName(reportPath)!, "target.qcow2"), ".qcow2");
@@ -46,7 +52,8 @@ internal static partial class LabHost
         string run, AdaptationSource master)
     {
         // Resize the virtual container only after the guest has reduced and verified the NTFS partition.
-        await VerifyLegacyLayoutAsync(emulator, overlay, spec, run, requireRecoveryType: true);
+        if (spec.BootFirmware == Firmware.Legacy)
+            await VerifyLegacyLayoutAsync(emulator, overlay, spec, run, requireRecoveryType: true);
         if (master.Plan.WorkspaceBytes != spec.Geometry.Bytes)
             await ImageToolAsync(emulator, ["resize", "-f", "qcow2", "--shrink", overlay,
                 spec.Geometry.Bytes.ToString(CultureInfo.InvariantCulture)]);
@@ -72,10 +79,17 @@ internal static partial class LabHost
 
 internal static partial class LabGuest
 {
-    internal static int ResizeLegacy(LegacyResizePlan plan)
+    internal static int ResizeLegacy(LegacyResizePlan plan, Firmware firmware = Firmware.Legacy)
     {
         StartGuest();
-        var delta = plan.WindowsDeltaMiB();
+        bool uefi = firmware == Firmware.Uefi;
+        int windowsPartition = uefi ? 3 : 2;
+        int recoveryPartition = windowsPartition + 1;
+        var targetLayout = PhysicalPlan.PreviewLayout(plan.Target.Bytes, firmware);
+        var beforeLayout = PhysicalPlan.PreviewLayout(plan.Master.Bytes, firmware);
+        var delta = (targetLayout[windowsPartition - 1].Size - beforeLayout[windowsPartition - 1].Size) >> 20;
+        if (uefi && delta <= 0)
+            throw new InvalidOperationException("A adaptação GPT exige expansão.");
         var capacity = plan.WorkspaceBytes;
         var protectedDisk = Find(ProtectedSerial, TimeSpan.FromSeconds(30));
         CheckBlocked("system", () => RequireTarget(protectedDisk, capacity));
@@ -90,50 +104,63 @@ internal static partial class LabGuest
         var script = Path.Combine(Path.GetTempPath(), $"mdlab-adapt-{Guid.NewGuid():N}.txt");
         try
         {
-            DiskPart("adapt-mount", $"select disk {target.Number}", "select partition 1", "assign letter=S",
-                "select partition 2", "assign letter=W", "select partition 3", "set id=07 override", "assign letter=R");
+            var mount = new List<string> { $"select disk {target.Number}", "select partition 1", "assign letter=S",
+                $"select partition {windowsPartition}", "assign letter=W", $"select partition {recoveryPartition}" };
+            if (!uefi)
+                mount.Add("set id=07 override");
+            mount.Add("assign letter=R");
+            DiskPart("adapt-mount", mount.ToArray());
             RequireVolumes();
             if (!File.Exists(winre))
                 throw new IOException("A adaptação requer uma imagem de recuperação válida no mestre.");
             var windows = new DriveInfo(WindowsVolume);
             long used = windows.TotalSize - windows.TotalFreeSpace;
-            var targetLayout = PhysicalPlan.PreviewLayout(plan.Target.Bytes);
-            WriteLog($"DEPLOY:adapt-space used={used} planned={targetLayout[1].Size}");
-            if (targetLayout[1].Size <= used)
+            var windowsLayout = targetLayout[windowsPartition - 1];
+            var recoveryLayout = targetLayout[recoveryPartition - 1];
+            WriteLog($"DEPLOY:adapt-space used={used} planned={windowsLayout.Size}");
+            if (windowsLayout.Size <= used)
                 throw new IOException("A partição de destino não comporta o espaço usado pelo Windows.");
             var savedRecovery = Path.Combine(WindowsVolume, $"mdlab-recovery-{Guid.NewGuid():N}.wim");
             File.Copy(winre, savedRecovery);
             File.SetAttributes(savedRecovery, FileAttributes.Normal);
             RequireVolumes();
-            var commands = new List<string> { $"select disk {target.Number}", "select partition 3", "delete partition override",
-                "select volume W" };
+            var commands = new List<string> { $"select disk {target.Number}", $"select partition {recoveryPartition}" };
+            if (uefi)
+                commands.Add("remove letter=R");
+            commands.AddRange(["delete partition override", "select volume W"]);
             if (delta < 0)
                 commands.Add($"shrink desired={-delta} minimum={-delta}");
             else if (delta > 0)
                 commands.Add($"extend size={delta}");
             commands.AddRange([$"select disk {target.Number}",
-                $"create partition primary size={targetLayout[2].Size >> 20} offset={targetLayout[2].Offset >> 10}",
+                $"create partition primary size={recoveryLayout.Size >> 20} offset={recoveryLayout.Offset >> 10}",
                 "format quick fs=ntfs label=RECOVERY", "assign letter=R"]);
             DiskPart("adapt-layout", commands.ToArray());
             RequireVolumes();
-            if (letters.Any(root => new DriveInfo(root).DriveFormat != "NTFS"))
-                throw new IOException("A adaptação não confirmou NTFS nas três partições.");
+            if (new DriveInfo(SystemVolume).DriveFormat != (uefi ? "FAT32" : "NTFS") ||
+                new DriveInfo(WindowsVolume).DriveFormat != "NTFS" || new DriveInfo(recoveryVolume).DriveFormat != "NTFS")
+                throw new IOException("A adaptação não confirmou os sistemas de arquivos esperados.");
             long ntfsBytes = new DriveInfo(WindowsVolume).TotalSize;
-            if (ntfsBytes > targetLayout[1].Size || targetLayout[1].Size - ntfsBytes > (1L << 20))
+            if (ntfsBytes > windowsLayout.Size || windowsLayout.Size - ntfsBytes > (1L << 20))
                 throw new IOException("O tamanho do NTFS não acompanha a partição Windows planejada.");
             Directory.CreateDirectory(Path.GetDirectoryName(winre)!);
             File.Copy(savedRecovery, winre);
             File.Delete(savedRecovery);
-            var bootsect = DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.CDRom)
-                .Select(drive => Path.Combine(drive.RootDirectory.FullName, "boot", "bootsect.exe")).Single(File.Exists);
-            RunTool("bcdboot", SystemTool("bcdboot.exe"), [Path.Combine(WindowsVolume, "Windows"), "/s", "S:", "/f", "BIOS", "/v"], RequireVolumes);
-            RunTool("bootsect", bootsect, ["/nt60", "S:", "/mbr"], RequireVolumes);
-            RunTool("bcd", SystemTool("bcdedit.exe"), ["/store", @"S:\Boot\BCD", "/enum"], RequireVolumes);
+            RunTool("bcdboot", SystemTool("bcdboot.exe"), [Path.Combine(WindowsVolume, "Windows"), "/s", "S:", "/f", uefi ? "UEFI" : "BIOS", "/v"], RequireVolumes);
+            if (!uefi)
+            {
+                var bootsect = DriveInfo.GetDrives().Where(drive => drive.DriveType == DriveType.CDRom)
+                    .Select(drive => Path.Combine(drive.RootDirectory.FullName, "boot", "bootsect.exe")).Single(File.Exists);
+                RunTool("bootsect", bootsect, ["/nt60", "S:", "/mbr"], RequireVolumes);
+            }
+            RunTool("bcd", SystemTool("bcdedit.exe"), ["/store", uefi ? @"S:\EFI\Microsoft\Boot\BCD" : @"S:\Boot\BCD", "/enum"], RequireVolumes);
             RunTool("recovery", @"W:\Windows\System32\ReAgentc.exe",
                 ["/setreimage", "/path", Path.GetDirectoryName(winre)!, "/target", @"W:\Windows"], RequireVolumes);
-            if (!File.Exists(@"S:\bootmgr") || !File.Exists(@"W:\Windows\System32\winload.exe"))
+            if (!File.Exists(uefi ? @"S:\EFI\Boot\bootx64.efi" : @"S:\bootmgr") || !File.Exists(uefi ? @"W:\Windows\System32\winload.efi" : @"W:\Windows\System32\winload.exe"))
                 throw new IOException("Os arquivos de inicialização não foram encontrados após a adaptação.");
-            DiskPart("recovery-type", $"select disk {target.Number}", "select partition 3", "remove letter=R", "set id=27 override");
+            DiskPart("recovery-type", uefi ?
+                [$"select disk {target.Number}", $"select partition {recoveryPartition}", "remove letter=R", "set id=de94bba4-06d1-4d40-a16a-bfd50179d6ac", "gpt attributes=0x8000000000000001"] :
+                [$"select disk {target.Number}", $"select partition {recoveryPartition}", "remove letter=R", "set id=27 override"]);
             WriteLog("DEPLOY:prepared");
             return 0;
         }

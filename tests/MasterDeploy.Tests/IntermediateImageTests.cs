@@ -342,25 +342,31 @@ public sealed class IntermediateImageTests
     }
 
     [Theory]
-    [InlineData(120_000_000_000L)]
-    [InlineData(240_000_000_000L)]
-    [InlineData(480_000_000_000L)]
-    [InlineData(500_000_000_000L)]
-    [InlineData(1_000_000_000_000L)]
-    public async Task AdaptsVirtualCapacityFromTheSameGoldenImageWithoutDism(long capacity)
+    [InlineData(120_000_000_000L, Firmware.Legacy, false)]
+    [InlineData(240_000_000_000L, Firmware.Legacy, false)]
+    [InlineData(480_000_000_000L, Firmware.Legacy, false)]
+    [InlineData(500_000_000_000L, Firmware.Legacy, false)]
+    [InlineData(1_000_000_000_000L, Firmware.Legacy, false)]
+    [InlineData(120_000_000_000L, Firmware.Uefi, false)]
+    [InlineData(480_103_981_056L, Firmware.Uefi, false)]
+    [InlineData(480_103_981_056L, Firmware.Uefi, true)]
+    public async Task AdaptsVirtualCapacityFromTheSameGoldenImageWithoutDism(long capacity, Firmware firmware, bool stock)
     {
-        const long sourceCapacity = 480_103_981_056;
+        long sourceCapacity = firmware == Firmware.Uefi ? Geometry.Bytes : 480_103_981_056;
         var origin = Geometry with { Bytes = sourceCapacity };
         var destination = Geometry with { Bytes = capacity };
         var layout = new LegacyResizePlan(origin, destination);
-        var parts = PhysicalPlan.PreviewLayout(capacity);
-        var original = PhysicalPlan.PreviewLayout(sourceCapacity);
-        Assert.Equal((parts[1].Size - original[1].Size) / (1L << 20), layout.WindowsDeltaMiB());
+        var parts = PhysicalPlan.PreviewLayout(capacity, firmware);
+        var original = PhysicalPlan.PreviewLayout(sourceCapacity, firmware);
+        Assert.Equal((parts[^2].Size - original[^2].Size) / (1L << 20), layout.WindowsDeltaMiB());
         Assert.Equal(Math.Max(sourceCapacity, capacity), layout.WorkspaceBytes);
         Assert.Equal(original[0], parts[0]);
-        Assert.Equal(parts[1].Offset + parts[1].Size, parts[2].Offset);
-        Assert.Equal(2L << 30, parts[2].Size);
-        Assert.InRange(capacity - (parts[2].Offset + parts[2].Size), 1L << 20, (2L << 20) - 1);
+        Assert.Equal(parts[^2].Offset + parts[^2].Size, parts[^1].Offset);
+        Assert.Equal(2L << 30, parts[^1].Size);
+        Assert.InRange(capacity - (parts[^1].Offset + parts[^1].Size), 1L << 20, (2L << 20) - 1);
+        string mode = firmware == Firmware.Uefi ? "uefi" : "legacy";
+        string command = firmware == Firmware.Uefi ? "adapt-uefi" : "adapt";
+        string? stockHash = stock ? new string('E', 64) : null;
 
         var cache = Directory.CreateTempSubdirectory("md-adapt-");
         string? file = null, derivedFile = null;
@@ -380,21 +386,24 @@ public sealed class IntermediateImageTests
                 JsonSerializer.Serialize(new { Directory = owner.FullName, PreparedImage = master.FullName }));
             File.WriteAllText(Path.Combine(master.FullName, "relatorio.json"), JsonSerializer.Serialize(new
             {
-                Mode = "legacy", Success = true, LayoutVerified = true, VirtualBytes = sourceCapacity,
-                IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index,
+                Mode = mode, Success = true, LayoutVerified = true, VirtualBytes = sourceCapacity,
+                IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, StockSha256 = stockHash,
                 Disks = new[] { new { File = "target.qcow2", AfterSha256 = hash } }
             }));
             var run = cache.CreateSubdirectory("destination");
-            var spec = new DeploymentImageSpec(destination, Source.Edition.Index, Source.Sha256);
+            var spec = new DeploymentImageSpec(destination, Source.Edition.Index, Source.Sha256, firmware, stockHash);
             var calls = new List<string>();
             int copies = -1;
             var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
                 run.FullName, false, (_, _, args, _, _) =>
                 {
                     calls.Add(args[0]);
-                    Assert.Equal("adapt", args[0]);
+                    Assert.Equal(command, args[0]);
                     Assert.Equal(master.FullName, args[4]);
                     Assert.Equal(capacity.ToString(System.Globalization.CultureInfo.InvariantCulture), args[5]);
+                    Assert.Equal(stock ? 9 : 8, args.Length);
+                    if (stock)
+                        Assert.Equal(stockHash, args[8]);
                     var derivative = run.CreateSubdirectory("run-derived");
                     var resizedHeader = (byte[])header.Clone();
                     System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(resizedHeader.AsSpan(24), capacity);
@@ -402,14 +411,14 @@ public sealed class IntermediateImageTests
                     File.WriteAllBytes(derivedFile, resizedHeader);
                     File.WriteAllText(Path.Combine(derivative.FullName, "relatorio.json"), JsonSerializer.Serialize(new
                     {
-                        Mode = "legacy", Success = true, LayoutVerified = true, VirtualBytes = capacity,
-                        IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, GoldenSource = new { Sha256 = hash },
+                        Mode = mode, Success = true, LayoutVerified = true, VirtualBytes = capacity,
+                        IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, StockSha256 = stockHash, GoldenSource = new { Sha256 = hash },
                         Disks = new[] { new { File = "target.qcow2", AfterSha256 = Convert.ToHexString(SHA256.HashData(resizedHeader)) } }
                     }));
                     return Task.FromResult($"MD|result|{derivative.FullName}");
                 }, new Progress<string>(), CancellationToken.None, cache.FullName, count => copies = count);
             Assert.Null(result.Error);
-            Assert.Equal(new[] { "adapt" }, calls);
+            Assert.Equal(new[] { command }, calls);
             Assert.True(result.Adapted);
             Assert.Equal(2, copies);
             Assert.Equal(master.FullName, result.GoldenImage);
@@ -436,7 +445,64 @@ public sealed class IntermediateImageTests
     }
 
     [Fact]
-    public async Task StockSeedsTheCompatibleBasicImageAndReusesOnlyTheSameBundle()
+    public async Task FirstLargeUefiDestinationKeepsACompactMasterForOtherSizes()
+    {
+        var cache = Directory.CreateTempSubdirectory("md-compact-");
+        try
+        {
+            var sourceSpec = new DeploymentImageSpec(Geometry with { Bytes = 480_103_981_056 }, Source.Edition.Index,
+                Source.Sha256, Firmware.Uefi);
+            var calls = new List<string>();
+            Task<string> Execute(string runner, string root, string[] args, IProgress<string> progress, CancellationToken token)
+            {
+                calls.Add(args[0]);
+                bool adapt = args[0] == "adapt-uefi";
+                long bytes = long.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture);
+                string? sourceHash = null;
+                if (adapt)
+                    sourceHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(args[4], "target.qcow2"))));
+                else
+                    Assert.Equal(Geometry.Bytes, bytes);
+                var folder = Directory.CreateDirectory(Path.Combine(root, "run-image")).FullName;
+                var header = new byte[104];
+                "QFI"u8.CopyTo(header);
+                header[3] = 0xfb;
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 3);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(24), bytes);
+                File.WriteAllBytes(Path.Combine(folder, "target.qcow2"), header);
+                File.WriteAllText(Path.Combine(folder, "relatorio.json"), JsonSerializer.Serialize(new
+                {
+                    Mode = "uefi", Success = true, LayoutVerified = true, VirtualBytes = bytes,
+                    IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, GoldenSource = new { Sha256 = sourceHash },
+                    Disks = new[] { new { File = "target.qcow2", AfterSha256 = Convert.ToHexString(SHA256.HashData(header)) } }
+                }));
+                return Task.FromResult($"MD|result|{folder}");
+            }
+
+            var initial = await ImagePreparationClient.RunWorkflowAsync(Source, sourceSpec, false, "runner", "qemu",
+                cache.CreateSubdirectory("first").FullName, false, Execute, new Progress<string>(), CancellationToken.None, cache.FullName);
+            Assert.Null(initial.Error);
+            Assert.Equal(new[] { "uefi", "adapt-uefi" }, calls);
+            Assert.True(initial.Adapted);
+            var smaller = await ImagePreparationClient.RunWorkflowAsync(Source, sourceSpec with { Geometry = Geometry with { Bytes = 120_000_000_000L } }, false,
+                "runner", "qemu", cache.CreateSubdirectory("second").FullName, false, Execute,
+                new Progress<string>(), CancellationToken.None, cache.FullName);
+            Assert.Null(smaller.Error);
+            Assert.Equal(initial.GoldenImage, smaller.GoldenImage);
+            Assert.Equal(new[] { "uefi", "adapt-uefi", "adapt-uefi" }, calls);
+        }
+        finally
+        {
+            foreach (var file in cache.EnumerateFiles("*.qcow2", SearchOption.AllDirectories))
+                file.Attributes = FileAttributes.Normal;
+            cache.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StockSeedsTheCompatibleBasicImageAndReusesOnlyTheSameBundle(bool expand)
     {
         var cache = Directory.CreateTempSubdirectory("md-stock-");
         try
@@ -448,32 +514,49 @@ public sealed class IntermediateImageTests
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), 3);
             System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(24), Geometry.Bytes);
             string imageHash = Convert.ToHexString(SHA256.HashData(header));
-            string Seed(DirectoryInfo session, string? bundle)
+            var target = expand ? Geometry with { Bytes = 120_000_000_000L } : Geometry;
+            string Seed(DirectoryInfo session, string? bundle, long bytes, string name = "run-seed")
             {
-                var folder = session.CreateSubdirectory("run-seed").FullName;
-                File.WriteAllBytes(Path.Combine(folder, "target.qcow2"), header);
+                var folder = session.CreateSubdirectory(name).FullName;
+                var image = (byte[])header.Clone();
+                System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(image.AsSpan(24), bytes);
+                File.WriteAllBytes(Path.Combine(folder, "target.qcow2"), image);
                 File.WriteAllText(Path.Combine(folder, "relatorio.json"), JsonSerializer.Serialize(new
                 {
-                    Mode = "uefi", Success = true, LayoutVerified = true, VirtualBytes = Geometry.Bytes,
+                    Mode = "uefi", Success = true, LayoutVerified = true, VirtualBytes = bytes,
                     IsoSha256 = Source.Sha256, ImageIndex = Source.Edition.Index, StockSha256 = bundle,
-                    Disks = new[] { new { File = "target.qcow2", AfterSha256 = imageHash } }
+                    Disks = new[] { new { File = "target.qcow2", AfterSha256 = Convert.ToHexString(SHA256.HashData(image)) } }
                 }));
                 return folder;
             }
             var basicSession = cache.CreateSubdirectory("basic");
-            var basic = Seed(basicSession, null);
+            var basic = Seed(basicSession, null, Geometry.Bytes);
             File.WriteAllText(Path.Combine(basicSession.FullName, "operation.json"),
                 JsonSerializer.Serialize(new { Directory = basicSession.FullName, PreparedImage = basic }));
             var session = cache.CreateSubdirectory("corporate");
-            var spec = new DeploymentImageSpec(Geometry, Source.Edition.Index, Source.Sha256, Firmware.Uefi, stockHash);
+            var spec = new DeploymentImageSpec(target, Source.Edition.Index, Source.Sha256, Firmware.Uefi, stockHash);
+            string expectedBase = basic;
+            string expectedHash = imageHash;
+            var calls = new List<string>();
             var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
                 session.FullName, true, (_, _, args, _, _) =>
                 {
+                    calls.Add(args[0]);
+                    if (args[0] == "adapt-uefi-whpx")
+                    {
+                        Assert.True(expand);
+                        Assert.Equal(basic, args[4]);
+                        expectedBase = Seed(session, null, target.Bytes, "run-expanded");
+                        expectedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(expectedBase, "target.qcow2"))));
+                        return Task.FromResult($"MD|result|{expectedBase}");
+                    }
                     Assert.Equal("uefi-whpx", args[0]);
-                    Assert.Equal(new[] { "stock.zip", stockHash, Path.Combine(basic, "target.qcow2"), imageHash }, args[7..]);
-                    return Task.FromResult($"MD|result|{Seed(session, stockHash)}");
+                    Assert.Equal(new[] { "stock.zip", stockHash, Path.Combine(expectedBase, "target.qcow2"), expectedHash }, args[7..]);
+                    return Task.FromResult($"MD|result|{Seed(session, stockHash, target.Bytes)}");
                 }, new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
             Assert.Null(result.Error);
+            Assert.Equal(expand ? new[] { "adapt-uefi-whpx", "uefi-whpx" } : new[] { "uefi-whpx" }, calls);
+            Assert.Equal(expand ? expectedBase : null, result.BasicImage);
             Assert.NotEqual(basic, result.PreparedImage);
             Assert.Equal(header, File.ReadAllBytes(Path.Combine(basic, "target.qcow2")));
             var reuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
@@ -481,6 +564,14 @@ public sealed class IntermediateImageTests
                 new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
             Assert.True(reuse.Reused);
             Assert.Equal(result.PreparedImage, reuse.PreparedImage);
+            if (expand)
+            {
+                var basicReuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec with { StockSha256 = null }, false, "runner", "qemu",
+                    cache.CreateSubdirectory("reuse-basic").FullName, true, (_, _, args, _, _) => throw new InvalidOperationException(args[0]),
+                    new Progress<string>(), CancellationToken.None, cache.FullName);
+                Assert.Null(basicReuse.Error);
+                Assert.Equal(expectedBase, basicReuse.PreparedImage);
+            }
         }
         finally
         {

@@ -181,6 +181,41 @@ public sealed class PhysicalExecutorTests
         Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None));
     }
 
+    [Fact]
+    public void NtfsAllocationProofSkipsOnlyUnallocatedRangesAndRejectsOmittedData()
+    {
+        var root = Directory.CreateTempSubdirectory("md-source-proof-");
+        try
+        {
+            string path = Path.Combine(root.FullName, "source.raw");
+            var data = new byte[8 << 20];
+            data[0] = 7;
+            data[^512] = 9;
+            using (var file = File.OpenHandle(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                Assert.True(StorageVolumes.DeviceIoControl(file, 0x000900c4, 0, 0, [], 0, out _, 0));
+                RandomAccess.SetLength(file, data.Length);
+                RandomAccess.Write(file, data.AsSpan(0, 512), 0);
+                RandomAccess.Write(file, data.AsSpan(data.Length - 512), data.Length - 512);
+            }
+
+            using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.RandomAccess);
+            var ranges = AllocatedFileRanges.Read(source.SafeFileHandle, source.Length);
+            Assert.True(ranges.Length >= 2);
+            var blocks = ranges.Select(range => new SealedCloneBlock(range.Offset, checked((int)range.Length),
+                Convert.ToHexString(SHA256.HashData(data.AsSpan((int)range.Offset, (int)range.Length))))).ToArray();
+            var map = new SparseCloneSeal(1, data.Length, Convert.ToHexString(SHA256.HashData(data)), blocks);
+            var proof = AllocatedFileRanges.TryProveUnallocated(source.SafeFileHandle, source.Length);
+            Assert.NotNull(proof);
+            Assert.True(proof(1 << 20, 1 << 20));
+            Assert.False(proof(0, 512));
+            SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None, proveUnallocated: proof);
+            Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidateSparseSource(source,
+                map with { Blocks = blocks[..^1] }, 512, CancellationToken.None, proveUnallocated: proof));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]

@@ -55,10 +55,10 @@ internal static class Program
                             LabHost.RunStockAsync(qemu, iso, workspace, spec, whpx, args[7], args[9], args[10]).GetAwaiter().GetResult();
                     }
                     return 0;
-                case ["adapt" or "adapt-whpx" or "adapt-uefi" or "adapt-uefi-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText]
-                    when long.TryParse(targetText, out var targetBytes) && int.TryParse(indexText, out var targetIndex):
+                case ["adapt" or "adapt-whpx" or "adapt-uefi" or "adapt-uefi-whpx", var qemu, var iso, var workspace, var master, var targetText, var isoHash, var indexText, ..]
+                    when args.Length is 8 or 9 && long.TryParse(targetText, out var targetBytes) && int.TryParse(indexText, out var targetIndex):
                     LabHost.AdaptAsync(qemu, iso, workspace, master,
-                        new(new(targetBytes, 512, 512, 0), targetIndex, isoHash, args[0].StartsWith("adapt-uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy), args[0].EndsWith("-whpx", StringComparison.Ordinal)).GetAwaiter().GetResult();
+                        new(new(targetBytes, 512, 512, 0), targetIndex, isoHash, args[0].StartsWith("adapt-uefi", StringComparison.Ordinal) ? Firmware.Uefi : Firmware.Legacy, args.Length == 9 ? args[8] : null), args[0].EndsWith("-whpx", StringComparison.Ordinal)).GetAwaiter().GetResult();
                     return 0;
                 case ["guest-adapt" or "guest-adapt-uefi", var masterText, var targetText]
                     when long.TryParse(masterText, out var masterBytes) && long.TryParse(targetText, out var targetBytes):
@@ -93,6 +93,12 @@ internal static class Program
                     return LabGuest.Deploy(1, useWinPeImage: true);
                 case ["materialize-raw", var qemu, var run]:
                     LabHost.MaterializeRawAsync(qemu, run).GetAwaiter().GetResult();
+                    return 0;
+                case ["materialize-sparse", var sparseQemu, var sparseRun]:
+                    LabHost.MaterializeRawAsync(sparseQemu, sparseRun, includeMap: true).GetAwaiter().GetResult();
+                    return 0;
+                case ["materialize-sparse", var sparseQemu, var sparseRun, var sparseOutput]:
+                    LabHost.MaterializeRawAsync(sparseQemu, sparseRun, sparseOutput, includeMap: true).GetAwaiter().GetResult();
                     return 0;
                 case ["materialize-raw", var rawQemu, var rawRun, var rawOutput]:
                     LabHost.MaterializeRawAsync(rawQemu, rawRun, rawOutput).GetAwaiter().GetResult();

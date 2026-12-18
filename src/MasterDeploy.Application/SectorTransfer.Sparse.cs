@@ -64,7 +64,7 @@ public static partial class SectorTransfer
 
     // Confirm the entire RAW and every omitted range before allowing a physical write.
     public static void ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token,
-        Action<long>? progress = null)
+        Action<long>? progress = null, Func<long, long, bool>? proveUnallocated = null)
     {
         if (!source.CanRead || !source.CanSeek || source.Length != seal.Bytes)
             throw new InvalidDataException("A origem RAW diverge da capacidade do manifesto.");
@@ -89,6 +89,22 @@ public static partial class SectorTransfer
 
         void HashZeroRangesUntil(long end)
         {
+            // A successful kernel allocation query on the same leased RAW proves these bytes read as zero.
+            if (end > source.Position && proveUnallocated?.Invoke(source.Position, end - source.Position) == true)
+            {
+                Array.Clear(buffer);
+                long offset = source.Position;
+                while (offset < end)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int count = (int)Math.Min(buffer.Length, end - offset);
+                    hash.AppendData(buffer.AsSpan(0, count));
+                    offset += count;
+                    progress?.Invoke(offset);
+                }
+                source.Position = end;
+                return;
+            }
             while (source.Position < end)
             {
                 token.ThrowIfCancellationRequested();

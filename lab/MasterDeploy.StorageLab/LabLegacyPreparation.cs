@@ -9,7 +9,7 @@ namespace MasterDeploy.StorageLab;
 
 internal static partial class LabHost
 {
-    internal static async Task MaterializeRawAsync(string emulator, string run, string? outputDirectory = null)
+    internal static async Task MaterializeRawAsync(string emulator, string run, string? outputDirectory = null, bool includeMap = false)
     {
         emulator = RequireLocalFile(emulator, "qemu-system-x86_64.exe");
         var reportPath = RequireLocalFile(Path.Combine(Path.GetFullPath(run), "relatorio.json"), ".json");
@@ -35,15 +35,16 @@ internal static partial class LabHost
             throw new IOException("O diretório de exportação precisa ser local.");
         string destination = Path.Combine(outputRoot, "sectors.raw");
         string seal = Path.Combine(outputRoot, "sectors.json");
+        string mapFile = Path.Combine(outputRoot, "sectors.map.json");
         var destinationDrive = new DriveInfo(Path.GetPathRoot(outputRoot)!);
-        if (File.Exists(destination) || File.Exists(seal) || !string.Equals(destinationDrive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
+        if (File.Exists(destination) || File.Exists(seal) || includeMap && File.Exists(mapFile) || !string.Equals(destinationDrive.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
             throw new IOException("A exportação esparsa exige uma nova origem RAW em NTFS local.");
         using var map = System.Text.Json.JsonDocument.Parse(await ImageToolAsync(emulator, ["map", "-f", "qcow2", "--output=json", source]));
         long estimate = map.RootElement.EnumerateArray().Where(range => !range.GetProperty("zero").GetBoolean())
             .Sum(range => range.GetProperty("length").GetInt64());
         if (destinationDrive.AvailableFreeSpace < checked(estimate + (4L << 30)))
             throw new IOException("Espaço temporário insuficiente para exportar os setores.");
-        bool createdImage = false, createdSeal = false;
+        bool createdImage = false, createdSeal = false, createdMap = false;
         try
         {
             using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -59,7 +60,7 @@ internal static partial class LabHost
             // The newly created NTFS sparse ranges read as zeros. QEMU can skip fully zero regions.
             await ImageToolAsync(emulator, ["convert", "-f", "qcow2", "-O", "raw", "-n", "--target-is-zero",
                 "-S", "4k", source, destination]);
-            using var raw = OpenSequentialRead(destination);
+            using var raw = includeMap ? new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.RandomAccess) : OpenSequentialRead(destination);
             if (raw.Length != bytes)
                 throw new InvalidDataException("O RAW exportado tem capacidade diferente da validada.");
             Console.WriteLine("MD|stage|Comparando os setores do RAW com a origem");
@@ -67,7 +68,17 @@ internal static partial class LabHost
             if (firmware == Firmware.Uefi)
                 DeploymentImageSpec.ValidateGptSignatures(raw, bytes);
             Console.WriteLine("MD|stage|Calculando o SHA-256 dos setores exportados");
-            var metadata = new SectorImageSeal(raw.Length, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
+            // QEMU already compared the RAW against the verified QCOW2. Hash allocated bytes and logical holes once.
+            var sparse = includeMap ? LabSparseClone.Generate(raw.SafeFileHandle, null) : null;
+            if (sparse is not null)
+            {
+                SectorTransfer.ValidateSparseSeal(sparse, 512);
+                await using var output = new FileStream(mapFile, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                createdMap = true;
+                await System.Text.Json.JsonSerializer.SerializeAsync(output, sparse);
+                output.Flush(true);
+            }
+            var metadata = new SectorImageSeal(raw.Length, sparse?.RawSha256 ?? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(raw)),
                 hash, data.GetProperty("IsoSha256").GetString()!, data.GetProperty("ImageIndex").GetInt32(), "raw", firmware,
                 data.TryGetProperty("StockSha256", out var stock) ? stock.GetString() : null);
             await using (var output = new FileStream(seal, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -79,6 +90,8 @@ internal static partial class LabHost
         }
         catch
         {
+            if (createdMap)
+                File.Delete(mapFile);
             if (createdSeal)
                 File.Delete(seal);
             if (createdImage)

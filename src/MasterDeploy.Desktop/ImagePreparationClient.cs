@@ -10,7 +10,8 @@ using MasterDeploy.Domain;
 namespace MasterDeploy.Desktop;
 
 internal sealed record ImagePreparation(string Directory, string State, string? PreparedImage, string? VirtualClone,
-    string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null, string? GoldenImage = null, bool Adapted = false);
+    string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null, string? GoldenImage = null, bool Adapted = false,
+    string? BasicImage = null);
 
 internal sealed record DeploymentArtifacts(string Raw, string Map, SectorImageSeal Seal, bool HasMap);
 
@@ -57,9 +58,11 @@ internal static class ImagePreparationClient
             }
             // Keep incomplete exports out of prepared-image directories and publish the seal last.
             var output = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
-            await ExecuteAsync(runner, output, ["materialize-raw", qemu, image, output], progress, token).ConfigureAwait(false);
+            await ExecuteAsync(runner, output, ["materialize-sparse", qemu, image, output], progress, token).ConfigureAwait(false);
             cached = ReadArtifacts(output, source, geometry, firmware, stockSha256) ?? throw new IOException("O motor não entregou o RAW selado.");
         }
+        if (cached.HasMap)
+            return cached;
 
         progress.Report("Gerando o mapa de blocos do RAW…");
         var directory = Path.GetDirectoryName(cached.Raw)!;
@@ -213,15 +216,20 @@ internal static class ImagePreparationClient
         Save(run);
         try
         {
-            using var master = cacheRoot is null ? null : await FindMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
+            using var master = await FindPreferredMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
             using var stockBase = spec.StockSha256 is not null && master is null && cacheRoot is not null
-                ? await FindMasterAsync(cacheRoot, root, spec with { StockSha256 = null }, progress, token, exactCapacity: true).ConfigureAwait(false)
+                ? await FindPreferredMasterAsync(cacheRoot, root, spec with { StockSha256 = null }, progress, token, exactLegacy: true).ConfigureAwait(false)
                 : null;
             bool adapt = master is not null && master.Bytes != spec.Geometry.Bytes;
             using var cachedDerivative = adapt && cacheRoot is not null
                 ? await FindMasterAsync(cacheRoot, root, spec, progress, token, master).ConfigureAwait(false) : null;
             bool resize = adapt && cachedDerivative is null;
-            checkSpace?.Invoke((master is null ? stockBase is null ? 1 : 2 : 0) + (resize ? 2 : 0) + (validateClone ? 1 : 0));
+            bool resizeBasic = stockBase is not null && stockBase.Bytes != spec.Geometry.Bytes;
+            // The compact UEFI profile was qualified at 48 GiB. Smaller destinations use their actual capacity.
+            const long compactUefiBytes = 48L << 30;
+            bool buildCompact = spec.BootFirmware == Firmware.Uefi && master is null && stockBase is null &&
+                cacheRoot is not null && spec.Geometry.Bytes > compactUefiBytes;
+            checkSpace?.Invoke((master is null ? stockBase is null ? 1 : 2 : 0) + (resize || resizeBasic || buildCompact ? 2 : 0) + (validateClone ? 1 : 0));
             string prepared;
             if (master is not null)
             {
@@ -233,13 +241,29 @@ internal static class ImagePreparationClient
                 {
                     Save(run);
                     progress.Report("Adaptando as partições em uma cópia virtual do mestre…");
-                    var output = await execute(runner, root,
-                        [whpx ? "adapt-whpx" : "adapt", qemu, source.Path, root, prepared, Number(spec.Geometry.Bytes),
-                            source.Sha256, Number(spec.ImageIndex)], progress, token).ConfigureAwait(false);
-                    prepared = ReadResult(output, root);
+                    prepared = await AdaptAsync(prepared, spec.StockSha256).ConfigureAwait(false);
                 }
                 run = run with { PreparedImage = prepared, Adapted = adapt };
                 progress.Report("Imagem mestre verificada e reutilizada.");
+            }
+            else if (buildCompact)
+            {
+                string compactRoot = Directory.CreateDirectory(Path.Combine(cacheRoot!, Guid.NewGuid().ToString("N"))).FullName;
+                var compactSpec = spec with { Geometry = spec.Geometry with { Bytes = compactUefiBytes } };
+                var compact = await RunWorkflowAsync(source, compactSpec, false, runner, qemu, compactRoot, whpx,
+                    execute, progress, token, cacheRoot, stockPath: stockPath).ConfigureAwait(false);
+                if (compact is not { State: "Preparação concluída", PreparedImage: { } compactFolder })
+                {
+                    token.ThrowIfCancellationRequested();
+                    throw new IOException(compact.Error ?? "Não foi possível preparar a imagem mestre compacta.");
+                }
+                using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(compactFolder, "relatorio.json")));
+                string? compactHash = report.RootElement.GetProperty("Disks").EnumerateArray()
+                    .Single(disk => disk.GetProperty("File").GetString() == "target.qcow2").GetProperty("AfterSha256").GetString();
+                run = run with { GoldenImage = compactFolder, MasterSha256 = compactHash };
+                Save(run);
+                prepared = await AdaptAsync(compactFolder, spec.StockSha256).ConfigureAwait(false);
+                run = run with { PreparedImage = prepared, Adapted = true };
             }
             else
             {
@@ -248,14 +272,29 @@ internal static class ImagePreparationClient
                     command += "-whpx";
                 string[] arguments = [command, qemu, source.Path, root, Number(spec.ImageIndex), Number(spec.Geometry.Bytes), source.Sha256];
                 if (spec.StockSha256 is { } stockHash)
+                {
+                    string? baseFolder = stockBase?.Directory;
+                    string? baseHash = stockBase?.Sha256;
+                    if (resizeBasic)
+                    {
+                        baseFolder = await AdaptAsync(stockBase!.Directory, null).ConfigureAwait(false);
+                        using var report = JsonDocument.Parse(File.ReadAllText(Path.Combine(baseFolder, "relatorio.json")));
+                        baseHash = report.RootElement.GetProperty("Disks").EnumerateArray()
+                            .Single(disk => disk.GetProperty("File").GetString() == "target.qcow2").GetProperty("AfterSha256").GetString();
+                        string file = Path.Combine(baseFolder, "target.qcow2");
+                        File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+                        run = run with { BasicImage = baseFolder };
+                        Save(run);
+                    }
                     arguments = [.. arguments, stockPath ?? throw new IOException("O pacote Estoque é obrigatório."), stockHash,
-                        stockBase is null ? "" : Path.Combine(stockBase.Directory, "target.qcow2"), stockBase?.Sha256 ?? ""];
+                        baseFolder is null ? "" : Path.Combine(baseFolder, "target.qcow2"), baseHash ?? ""];
+                }
                 var output = await execute(runner, root, arguments, progress, token).ConfigureAwait(false);
                 prepared = ReadResult(output, root);
                 run = run with { PreparedImage = prepared, GoldenImage = prepared };
             }
             Save(run);
-            if (master is null)
+            if (master is null || resize)
             {
                 string file = Path.Combine(prepared, "target.qcow2");
                 File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
@@ -300,6 +339,28 @@ internal static class ImagePreparationClient
             Save(run);
         }
         return run;
+
+        async Task<string> AdaptAsync(string folder, string? stockHash)
+        {
+            string command = spec.BootFirmware == Firmware.Uefi ? "adapt-uefi" : "adapt";
+            if (whpx)
+                command += "-whpx";
+            string[] arguments = [command, qemu, source.Path, root, folder, Number(spec.Geometry.Bytes), source.Sha256, Number(spec.ImageIndex)];
+            if (stockHash is not null)
+                arguments = [.. arguments, stockHash];
+            return ReadResult(await execute(runner, root, arguments, progress, token).ConfigureAwait(false), root);
+        }
+    }
+
+    private static async Task<MasterImage?> FindPreferredMasterAsync(string? cacheRoot, string current, DeploymentImageSpec spec,
+        IProgress<string> progress, CancellationToken token, bool exactLegacy = false)
+    {
+        if (cacheRoot is null)
+            return null;
+        if (spec.BootFirmware == Firmware.Uefi)
+            return await FindMasterAsync(cacheRoot, current, spec, progress, token, exactCapacity: true).ConfigureAwait(false)
+                ?? await FindMasterAsync(cacheRoot, current, spec, progress, token).ConfigureAwait(false);
+        return await FindMasterAsync(cacheRoot, current, spec, progress, token, exactCapacity: exactLegacy).ConfigureAwait(false);
     }
 
     private sealed record MasterImage(string Directory, string Sha256, long Bytes, FileStream Image, FileStream Report) : IDisposable
@@ -332,7 +393,7 @@ internal static class ImagePreparationClient
                 var operation = JsonSerializer.Deserialize<ImagePreparation>(await File.ReadAllTextAsync(operationFile, token).ConfigureAwait(false));
                 if (operation is null)
                     continue;
-                var recorded = golden is null ? operation.GoldenImage ?? operation.PreparedImage :
+                var recorded = golden is null ? (spec.StockSha256 is null ? operation.BasicImage : null) ?? operation.GoldenImage ?? operation.PreparedImage :
                     operation.Adapted && string.Equals(operation.GoldenImage, golden.Directory, StringComparison.OrdinalIgnoreCase)
                         ? operation.PreparedImage : null;
                 if (recorded is not { } folder || !string.Equals(operation.Directory, session, StringComparison.OrdinalIgnoreCase) ||
@@ -359,7 +420,8 @@ internal static class ImagePreparationClient
                      lineage.ValueKind != JsonValueKind.Object ||
                      !string.Equals(lineage.GetProperty("Sha256").GetString(), golden.Sha256, StringComparison.OrdinalIgnoreCase)))
                     continue;
-                if ((spec.BootFirmware == Firmware.Uefi || spec.StockSha256 is not null || exactCapacity) && bytes != spec.Geometry.Bytes)
+                if ((exactCapacity || spec.BootFirmware == Firmware.Legacy && spec.StockSha256 is not null) && bytes != spec.Geometry.Bytes ||
+                    spec.BootFirmware == Firmware.Uefi && bytes > spec.Geometry.Bytes)
                     continue;
                 (spec.Geometry with { Bytes = bytes }).Validate(spec.BootFirmware);
                 var expected = data.GetProperty("Disks").EnumerateArray()
@@ -496,7 +558,7 @@ internal static class ImagePreparationClient
                 else if (guest.StartsWith("DEPLOY:apply-percent ", StringComparison.Ordinal))
                     progress.Report($"Aplicando Windows pelo DISM · {guest["DEPLOY:apply-percent ".Length..]}%");
                 else if (guest.StartsWith("DEPLOY:bcdboot", StringComparison.Ordinal) || guest.StartsWith("DEPLOY:bootsect", StringComparison.Ordinal))
-                    progress.Report("Configurando a inicialização Legacy BIOS…");
+                    progress.Report("Configurando a inicialização do Windows…");
                 else if (guest.StartsWith("DEPLOY:recovery", StringComparison.Ordinal))
                     progress.Report("Verificando configuração da recuperação…");
                 else if (guest.StartsWith("CLONE:progress bytes=", StringComparison.Ordinal) &&
@@ -561,7 +623,8 @@ internal static class ImagePreparationClient
             foreach (var name in new[] { "lab-control.iso", "trace.raw", "expected-prefix.raw", "expected-partial.qcow2", "flattened.qcow2" })
                 File.Delete(Path.Combine(directory, name));
             if (!string.Equals(directory, run.PreparedImage, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(directory, run.VirtualClone, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(directory, run.VirtualClone, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(directory, run.BasicImage, StringComparison.OrdinalIgnoreCase))
                 File.Delete(Path.Combine(directory, "target.qcow2"));
         }
         File.Delete(Path.Combine(run.Directory, "cancel"));

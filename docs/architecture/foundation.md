@@ -1,5 +1,18 @@
 # Arquitetura e contratos
 
+## Requisitos permanentes de portabilidade e evolução
+
+| Requisito | Implementação e lacunas auditadas |
+| --- | --- |
+| Independência da estação e identificação dinâmica | A aplicação deriva os caminhos de Program Files e LocalAppData, inventaria discos e volumes críticos e revalida a identidade nativa no handle. O inventário reconhece SATA, NVMe e USB. A seleção física atual é limitada a USB elegível, mantendo SATA/NVMe internos protegidos. Conexão externa SATA/NVMe direta exige qualificação própria. |
+| Fabricantes, capacidades e adaptadores | A identidade nativa usa ATA/SAT ou propriedade nativa compatível, sem cadastro por marca, modelo ou série. A autorização exige identidade e geometria observáveis. Adaptadores sem prova suficiente são recusados. O perfil homologável atual utiliza setores 512/512. |
+| Motor escalável | O cache vincula firmware, ISO, índice, capacidade e pacote. O layout Legacy pode ser ampliado ou reduzido em ambiente virtual. UEFI utiliza expansão de uma base menor, com reposicionamento da recuperação e validação GPT; redução GPT e geometrias adicionais permanecem pendentes. O mapa esparso usa alocação NTFS e mantém os zeros lógicos e os dados necessários. |
+| Instalador autossuficiente | A publicação inclui runtime .NET, executor elevado, QEMU, manifesto e pacote de perfil. A instalação protegida e a ISO do Windows continuam dependências da estação. Falta ampliar a qualificação em outras estações Windows e formalizar a distribuição assinada. |
+| Backup, restauração e migração | Cache, SQLite, configurações e relatórios persistem fora da pasta da versão instalada. Falta fluxo de exportação e restauração versionado que preserve selos, histórico, permissões e compatibilidade em outra estação. |
+| Motor genérico e perfis | O contrato de implantação e o executor são compartilhados. O perfil Estoque usa pacote à parte com hash próprio e provisionamento no destino. A distribuição pública exige delimitar perfis corporativos, licenciamento, dados, assinatura e documentação. |
+
+As referências a dispositivos e caminhos reais nos relatórios de bancada são evidências de ensaio. O aplicativo distribuído resolve seus caminhos e dispositivos em execução. A homologação atual prioriza a implantação física UEFI Estoque; as lacunas de portabilidade permanecem no roadmap.
+
 A escolha inicial é C# com .NET 10 LTS, WPF/MVVM, injeção por construtor e SQLite. A composição acontece em `App.OnStartup`. As camadas de domínio e aplicação podem ser compiladas sem WPF ou referências a APIs do Windows. O produto inicial é x64. Windows 10 e Windows 11 como imagens de destino serão validados separadamente. [Plataformas .NET no Windows](https://learn.microsoft.com/dotnet/core/install/windows)
 
 ```mermaid

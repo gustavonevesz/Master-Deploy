@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/MasterDeploy.Application/MasterDeploy.Application.csproj" />
+    <Compile Include="../../src/MasterDeploy.Windows/AllocatedFileRanges.cs" Link="AllocatedFileRanges.cs" />
     <PackageReference Include="LTRData.DiscUtils.Fat" Version="1.0.92" />
     <PackageReference Include="LTRData.DiscUtils.Iso9660" Version="1.0.92" />
   </ItemGroup>

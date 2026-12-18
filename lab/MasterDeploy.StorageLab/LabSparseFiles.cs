@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using MasterDeploy.Windows;
 
 namespace MasterDeploy.StorageLab;
 
@@ -9,41 +10,11 @@ internal static class LabSparseFiles
 {
     private const int SetSparse = 0x000900c4;
     private const int SetZero = 0x000980c8;
-    private const int QueryAllocated = 0x000940cf;
 
     internal static void MarkSparse(SafeFileHandle file) => Control(file, SetSparse);
 
-    internal static ImageRange[] ReadAllocated(SafeFileHandle file, long length)
-    {
-        var input = new byte[16];
-        var data = new byte[64 * 1024];
-        var ranges = new List<ImageRange>();
-        long cursor = 0;
-        while (cursor < length)
-        {
-            BinaryPrimitives.WriteInt64LittleEndian(input, cursor);
-            BinaryPrimitives.WriteInt64LittleEndian(input.AsSpan(8), length - cursor);
-            bool complete = DeviceIoControl(file, QueryAllocated, input, input.Length, data, data.Length, out int bytes, 0);
-            // ERROR_MORE_DATA still returns the complete descriptors that fit in the buffer.
-            int error = complete ? 0 : Marshal.GetLastWin32Error();
-            if (error is not (0 or 234))
-                throw new Win32Exception(error);
-            if (bytes < 0 || bytes > data.Length || bytes % 16 != 0 || (!complete && bytes == 0))
-                throw new InvalidDataException("Página incompleta do mapa de alocação.");
-            for (int index = 0; index < bytes; index += 16)
-            {
-                long start = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(index));
-                long size = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(index + 8));
-                if (start < cursor || start > length || size <= 0 || size > length - start)
-                    throw new InvalidDataException("Faixa inválida no mapa de alocação.");
-                ranges.Add(new(start, size));
-                cursor = start + size;
-            }
-            if (complete)
-                break;
-        }
-        return ranges.ToArray();
-    }
+    internal static ImageRange[] ReadAllocated(SafeFileHandle file, long length) =>
+        AllocatedFileRanges.Read(file, length).Select(range => new ImageRange(range.Offset, range.Length)).ToArray();
 
     internal static ImageRange[] Complement(ImageRange[] ranges, long capacity)
     {

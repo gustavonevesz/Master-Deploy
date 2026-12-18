@@ -14,6 +14,8 @@ internal static class LabSparseClone
 
     internal static void Seal(string raw, string expectedHash, string output)
     {
+        if (!IsHash(expectedHash))
+            throw new InvalidDataException("SHA-256 esperado do RAW inválido.");
         using var source = OpenRaw(raw);
         var timer = Stopwatch.StartNew();
         var seal = Generate(source, expectedHash);
@@ -74,10 +76,10 @@ internal static class LabSparseClone
         SectorTransfer.VerifySparse(destination, seal, 512, CancellationToken.None);
     }
 
-    private static SparseCloneSeal Generate(SafeFileHandle source, string expectedHash)
+    internal static SparseCloneSeal Generate(SafeFileHandle source, string? expectedHash)
     {
         long bytes = RandomAccess.GetLength(source);
-        if (bytes <= 0 || bytes % 512 != 0 || !IsHash(expectedHash))
+        if (bytes <= 0 || bytes % 512 != 0 || expectedHash is not null && !IsHash(expectedHash))
             throw new InvalidDataException("Capacidade ou hash da origem inválido.");
         var ranges = ReadAllocated(source, bytes);
         _ = Complement(ranges, bytes);
@@ -102,7 +104,7 @@ internal static class LabSparseClone
         }
         AppendZeros(logical, zero, bytes - last);
         var digest = Convert.ToHexString(logical.GetHashAndReset());
-        if (!digest.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+        if (expectedHash is not null && !digest.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("O mapa e os blocos não reproduzem o SHA-256 selado do RAW.");
         return new(1, bytes, digest, blocks.ToArray());
     }

@@ -80,7 +80,8 @@ internal static class PhysicalSectorWriter
             journal.Record("Validando destino e origem", detail: JsonSerializer.Serialize(
                 new { plan.Target, destination.Identity, Geometry = geometry, RawSha256 = seal.Sha256, seal.ImageSha256,
                     Mode = manifest is null ? "Integral" : "Inteligente", SparseManifestSha256 = manifest?.Sha256 }));
-            using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+            using var source = new FileStream(rawPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20,
+                manifest is null ? FileOptions.SequentialScan : FileOptions.RandomAccess);
             if (plan.BootFirmware == Firmware.Uefi)
                 DeploymentImageSpec.ValidateGptSignatures(source, geometry.Bytes);
             if (manifest is not null)
@@ -89,6 +90,7 @@ internal static class PhysicalSectorWriter
                 journal.Record("Conferindo o RAW e todas as faixas do mapa selado");
                 var sourceClock = System.Diagnostics.Stopwatch.StartNew();
                 var lastReport = TimeSpan.Zero;
+                var proveUnallocated = AllocatedFileRanges.TryProveUnallocated(source.SafeFileHandle, source.Length);
                 SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token, bytes =>
                 {
                     var elapsed = sourceClock.Elapsed;
@@ -96,7 +98,7 @@ internal static class PhysicalSectorWriter
                         return;
                     lastReport = elapsed;
                     progress(JournaledSectorTransfer.DescribeProgress("Conferindo RAW e mapa", bytes, geometry.Bytes, elapsed));
-                });
+                }, proveUnallocated);
             }
             var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
             if (evidence.IdentificationIssues.Count != 0)

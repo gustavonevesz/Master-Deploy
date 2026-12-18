@@ -16,6 +16,8 @@
 - Priorize o fluxo operacional completo e o menor conjunto de mudanças que preserve a segurança e a qualidade. Evite novos ciclos de análise quando o próximo passo já estiver aprovado. Reaproveite artefatos, testes e medições válidos.
 - Use buscas e saídas focadas no contrato alterado. Rode testes direcionados durante a implementação e a regressão no marco de publicação. Documente o resultado, o limite observado e a ação necessária em caso de bloqueio.
 - Use testes focados durante o desenvolvimento e regressão completa antes da entrega ou após alterações críticas. Registre decisões, estado, roadmap e benchmarks nos documentos existentes, com evidência e limites explícitos.
+- Ao retomar uma homologação, confira processos, Git, imagem e registros persistentes antes de reiniciar. Prefira logs estruturados e marcos de execução a capturas repetitivas. Preserve o estado da VM e reutilize o OOBE concluído.
+- Consolidação 0.1.17 em 18/12/2026: regressão de 161 testes aprovada, preparação Estoque UEFI, conclusão do provisionamento automático e MicroSIP na primeira sessão Master validados em VM. Evidências em [Master Health Estoque](docs/operations/master-health-estoque.md). Mantenha a 0.1.16 instalada até aceite físico da candidata. Office, WinRAR, AnyDesk e TeamViewer podem permanecer pendentes de pacote/licença e não impedem homologar as funções disponíveis. Sentinela fica fora desta entrega.
 
 ## Segurança
 

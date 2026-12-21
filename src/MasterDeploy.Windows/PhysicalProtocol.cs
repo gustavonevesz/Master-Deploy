@@ -123,6 +123,12 @@ public static class PhysicalProtocol
         RequireSafeEntry(directory, directory.GetAccessControl());
     }
 
+    internal static void RequireOperationalFile(string path)
+    {
+        var file = new FileInfo(path);
+        RequireSafeEntry(file, file.GetAccessControl());
+    }
+
     private static void RequireSafeEntry(FileSystemInfo entry, System.Security.AccessControl.FileSystemSecurity security)
     {
         if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))

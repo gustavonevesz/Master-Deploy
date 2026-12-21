@@ -12,7 +12,8 @@ internal sealed record ImagePreparation(string Directory, string State, string? 
     string? BootCaptures, string? Error, bool Reused = false, string? MasterSha256 = null, string? GoldenImage = null, bool Adapted = false,
     string? BasicImage = null);
 
-internal sealed record DeploymentArtifacts(string Raw, string Map, SectorImageSeal Seal, bool HasMap);
+internal sealed record ArtifactPreparationMetrics(string CacheMode, double LookupSeconds, double PreparationSeconds, double ExportSeconds, double MapSeconds, double TotalSeconds);
+internal sealed record DeploymentArtifacts(string Raw, string Map, SectorImageSeal Seal, bool HasMap, ArtifactPreparationMetrics? Metrics = null);
 
 internal static class ImagePreparationClient
 {
@@ -35,12 +36,15 @@ internal static class ImagePreparationClient
     internal static async Task<DeploymentArtifacts> ResolveArtifactsAsync(DeploymentSource source, DiskGeometry geometry,
         IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
+        var clock = Stopwatch.StartNew();
         await HostEnvironment.ValidateImageVolumeAsync(token).ConfigureAwait(false);
         var cached = FindArtifacts(RunRoot, source, geometry, token, firmware, stockSha256);
+        double lookup = clock.Elapsed.TotalSeconds, preparation = 0, export = 0, map = 0;
+        string mode = "Mapa regenerado de RAW existente";
         if (cached is { HasMap: true } found)
         {
             progress.Report("RAW e mapa encontrados no cache. Conferindo no auxiliar.");
-            return found;
+            return found with { Metrics = new("RAW e mapa reutilizados", lookup, 0, 0, 0, clock.Elapsed.TotalSeconds) };
         }
 
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
@@ -49,7 +53,10 @@ internal static class ImagePreparationClient
         var qemu = Path.Combine(engine, "Qemu", "qemu-system-x86_64.exe");
         if (cached is null)
         {
+            var phase = Stopwatch.StartNew();
             var prepared = await RunCoreAsync(source, geometry, false, progress, token, engine, firmware, stockSha256).ConfigureAwait(false);
+            preparation = phase.Elapsed.TotalSeconds;
+            mode = prepared.Reused ? (prepared.Adapted ? "Mestre ou derivada compatível reutilizada" : "Imagem preparada reutilizada") : "Preparação inicial";
             if (prepared is not { State: "Preparação concluída", PreparedImage: { } image })
             {
                 token.ThrowIfCancellationRequested();
@@ -57,15 +64,18 @@ internal static class ImagePreparationClient
             }
             // Keep incomplete exports out of prepared-image directories and publish the seal last.
             var output = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
+            phase.Restart();
             await ExecuteAsync(runner, output, ["materialize-sparse", qemu, image, output], progress, token).ConfigureAwait(false);
+            export = phase.Elapsed.TotalSeconds;
             cached = ReadArtifacts(output, source, geometry, firmware, stockSha256) ?? throw new IOException("O motor não entregou o RAW selado.");
         }
         if (cached.HasMap)
-            return cached;
+            return cached with { Metrics = new(mode, lookup, preparation, export, map, clock.Elapsed.TotalSeconds) };
 
         progress.Report("Gerando o mapa de blocos do RAW…");
         var directory = Path.GetDirectoryName(cached.Raw)!;
         string temporary = Path.Combine(directory, $".map-{Guid.NewGuid():N}.json");
+        var mapClock = Stopwatch.StartNew();
         try
         {
             await ExecuteAsync(runner, directory, ["sparse-seal", cached.Raw, cached.Seal.Sha256, temporary],
@@ -75,8 +85,10 @@ internal static class ImagePreparationClient
             File.Move(temporary, cached.Map, overwrite: true);
         }
         finally { File.Delete(temporary); }
+        map = mapClock.Elapsed.TotalSeconds;
         return ReadArtifacts(directory, source, geometry, firmware, stockSha256) is { HasMap: true } complete
-            ? complete : throw new IOException("O motor não entregou o mapa compatível.");
+            ? complete with { Metrics = new(mode, lookup, preparation, export, map, clock.Elapsed.TotalSeconds) }
+            : throw new IOException("O motor não entregou o mapa compatível.");
     }
 
     internal static DeploymentArtifacts? FindArtifacts(string root, DeploymentSource source, DiskGeometry geometry,
@@ -211,25 +223,30 @@ internal static class ImagePreparationClient
         bool validateClone, string runner, string qemu, string root, bool whpx,
         Func<string, string, string[], IProgress<string>, CancellationToken, Task<string>> execute,
         IProgress<string> progress, CancellationToken token, string? cacheRoot = null, Action<int>? checkSpace = null,
-        string? stockPath = null)
+        string? stockPath = null, MasterImage? verifiedBasic = null)
     {
         var run = new ImagePreparation(root, "Em execução", null, null, null, null);
         Save(run);
         try
         {
             using var master = await FindPreferredMasterAsync(cacheRoot, root, spec, progress, token).ConfigureAwait(false);
-            using var stockBase = spec.StockSha256 is not null && master is null && cacheRoot is not null
-                ? await FindPreferredMasterAsync(cacheRoot, root, spec with { StockSha256 = null }, progress, token, exactLegacy: true).ConfigureAwait(false)
+            // Prefer a compact corporate master, including when a verified Windows basic seed already exists.
+            const long compactUefiBytes = 48L << 30;
+            var basicSpec = spec with { StockSha256 = null };
+            using var discoveredStockBase = verifiedBasic is null && spec.StockSha256 is not null && master is null && cacheRoot is not null
+                ? (spec.BootFirmware == Firmware.Uefi && spec.Geometry.Bytes > compactUefiBytes
+                    ? await FindPreferredMasterAsync(cacheRoot, root, basicSpec with { Geometry = spec.Geometry with { Bytes = compactUefiBytes } }, progress, token).ConfigureAwait(false)
+                    : null)
+                  ?? await FindPreferredMasterAsync(cacheRoot, root, basicSpec, progress, token, exactLegacy: true).ConfigureAwait(false)
                 : null;
+            var stockBase = verifiedBasic ?? discoveredStockBase;
             bool adapt = master is not null && master.Bytes != spec.Geometry.Bytes;
             using var cachedDerivative = adapt && cacheRoot is not null
                 ? await FindMasterAsync(cacheRoot, root, spec, progress, token, master).ConfigureAwait(false) : null;
             bool resize = adapt && cachedDerivative is null;
             bool resizeBasic = stockBase is not null && stockBase.Bytes != spec.Geometry.Bytes;
-            // The compact UEFI profile was qualified at 48 GiB. Smaller destinations use their actual capacity.
-            const long compactUefiBytes = 48L << 30;
-            bool buildCompact = spec.BootFirmware == Firmware.Uefi && master is null && stockBase is null &&
-                cacheRoot is not null && spec.Geometry.Bytes > compactUefiBytes;
+            bool buildCompact = spec.BootFirmware == Firmware.Uefi && master is null &&
+                (stockBase is null || stockBase.Bytes <= compactUefiBytes) && cacheRoot is not null && spec.Geometry.Bytes > compactUefiBytes;
             checkSpace?.Invoke((master is null ? stockBase is null ? 1 : 2 : 0) + (resize || resizeBasic || buildCompact ? 2 : 0) + (validateClone ? 1 : 0));
             string prepared;
             if (master is not null)
@@ -252,7 +269,7 @@ internal static class ImagePreparationClient
                 string compactRoot = Directory.CreateDirectory(Path.Combine(cacheRoot!, Guid.NewGuid().ToString("N"))).FullName;
                 var compactSpec = spec with { Geometry = spec.Geometry with { Bytes = compactUefiBytes } };
                 var compact = await RunWorkflowAsync(source, compactSpec, false, runner, qemu, compactRoot, whpx,
-                    execute, progress, token, cacheRoot, stockPath: stockPath).ConfigureAwait(false);
+                    execute, progress, token, cacheRoot, stockPath: stockPath, verifiedBasic: stockBase).ConfigureAwait(false);
                 if (compact is not { State: "Preparação concluída", PreparedImage: { } compactFolder })
                 {
                     token.ThrowIfCancellationRequested();
@@ -364,7 +381,7 @@ internal static class ImagePreparationClient
         return await FindMasterAsync(cacheRoot, current, spec, progress, token, exactCapacity: exactLegacy).ConfigureAwait(false);
     }
 
-    private sealed record MasterImage(string Directory, string Sha256, long Bytes, FileStream Image, FileStream Report) : IDisposable
+    internal sealed record MasterImage(string Directory, string Sha256, long Bytes, FileStream Image, FileStream Report) : IDisposable
     {
         public void Dispose()
         {

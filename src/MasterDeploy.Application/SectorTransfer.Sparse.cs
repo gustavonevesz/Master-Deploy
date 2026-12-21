@@ -6,6 +6,7 @@ public sealed record SealedCloneBlock(long Offset, int Bytes, string Sha256);
 public sealed record SparseCloneSeal(int Version, long Bytes, string RawSha256, SealedCloneBlock[] Blocks);
 public sealed record ZeroSectorRange(long Offset, long Bytes);
 public sealed record SparseReadback(int DataBlocks, long AllocatedZeroBytesRead);
+public sealed record SparseSourceValidation(long LogicalBytes, long BytesRead, long ProvenZeroBytes, long BlockHashBytes, long FullHashBytes);
 
 public interface ISparseSectorDestination : ISectorDestination
 {
@@ -63,46 +64,66 @@ public static partial class SectorTransfer
     public static void ValidateSparseSeal(SparseCloneSeal seal, int sectorSize) => SnapshotSparseBlocks(seal, sectorSize, out _);
 
     // Confirm the entire RAW and every omitted range before allowing a physical write.
-    public static void ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token,
-        Action<long>? progress = null, Func<long, long, bool>? proveUnallocated = null)
+    public static SparseSourceValidation ValidateSparseSource(Stream source, SparseCloneSeal seal, int sectorSize, CancellationToken token,
+        Action<long>? progress = null, Func<long, long, bool>? proveUnallocated = null) =>
+        ValidateSparseSourceCore(source, seal, sectorSize, token, progress, proveUnallocated, verifyFullHash: true);
+
+    // Only use with independent trusted evidence that this exact manifest previously matched the full RAW SHA-256.
+    // All data and logical zeros are still checked against the authenticated manifest on the current leased handle.
+    public static SparseSourceValidation ValidatePreviouslyVerifiedSparseSource(Stream source, SparseCloneSeal seal, int sectorSize,
+        CancellationToken token, Action<long>? progress = null, Func<long, long, bool>? proveUnallocated = null) =>
+        ValidateSparseSourceCore(source, seal, sectorSize, token, progress, proveUnallocated, verifyFullHash: false);
+
+    private static SparseSourceValidation ValidateSparseSourceCore(Stream source, SparseCloneSeal seal, int sectorSize,
+        CancellationToken token, Action<long>? progress, Func<long, long, bool>? proveUnallocated, bool verifyFullHash)
     {
         if (!source.CanRead || !source.CanSeek || source.Length != seal.Bytes)
             throw new InvalidDataException("A origem RAW diverge da capacidade do manifesto.");
         var blocks = SnapshotSparseBlocks(seal, sectorSize, out _);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var hash = verifyFullHash ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256) : null;
         var buffer = new byte[SparseBlockBytes];
+        var zeros = verifyFullHash ? new byte[SparseBlockBytes] : null;
+        long bytesRead = 0, provenZeroBytes = 0, blockHashBytes = 0;
         source.Position = 0;
         foreach (var block in blocks)
         {
-            HashZeroRangesUntil(block.Offset);
+            ValidateZeroRangesUntil(block.Offset);
             token.ThrowIfCancellationRequested();
             var data = buffer.AsSpan(0, block.Bytes);
             source.ReadExactly(data);
+            bytesRead += data.Length;
             ValidateSparseBlock(block, data);
-            hash.AppendData(data);
+            blockHashBytes += data.Length;
+            hash?.AppendData(data);
             progress?.Invoke(source.Position);
         }
-        HashZeroRangesUntil(seal.Bytes);
+        ValidateZeroRangesUntil(seal.Bytes);
         token.ThrowIfCancellationRequested();
-        if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(seal.RawSha256, StringComparison.OrdinalIgnoreCase))
+        if (hash is not null && !Convert.ToHexString(hash.GetHashAndReset()).Equals(seal.RawSha256, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("O RAW diverge do SHA-256 aprovado.");
+        return new(seal.Bytes, bytesRead, provenZeroBytes, blockHashBytes, verifyFullHash ? seal.Bytes : 0);
 
-        void HashZeroRangesUntil(long end)
+        void ValidateZeroRangesUntil(long end)
         {
+            token.ThrowIfCancellationRequested();
             // A successful kernel allocation query on the same leased RAW proves these bytes read as zero.
             if (end > source.Position && proveUnallocated?.Invoke(source.Position, end - source.Position) == true)
             {
-                Array.Clear(buffer);
-                long offset = source.Position;
-                while (offset < end)
+                provenZeroBytes += end - source.Position;
+                if (hash is not null)
                 {
-                    token.ThrowIfCancellationRequested();
-                    int count = (int)Math.Min(buffer.Length, end - offset);
-                    hash.AppendData(buffer.AsSpan(0, count));
-                    offset += count;
-                    progress?.Invoke(offset);
+                    long offset = source.Position;
+                    while (offset < end)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int count = (int)Math.Min(buffer.Length, end - offset);
+                        hash.AppendData(zeros!, 0, count);
+                        offset += count;
+                        progress?.Invoke(offset);
+                    }
                 }
                 source.Position = end;
+                progress?.Invoke(end);
                 return;
             }
             while (source.Position < end)
@@ -111,9 +132,10 @@ public static partial class SectorTransfer
                 long offset = source.Position;
                 var data = buffer.AsSpan(0, (int)Math.Min(buffer.Length, end - offset));
                 source.ReadExactly(data);
+                bytesRead += data.Length;
                 if (data.ContainsAnyExcept((byte)0))
                     throw new InvalidDataException($"O mapa omite dados do RAW no offset {offset}.");
-                hash.AppendData(data);
+                hash?.AppendData(data);
                 progress?.Invoke(source.Position);
             }
         }

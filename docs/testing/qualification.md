@@ -179,3 +179,20 @@ Use o pacote local `0.1.17-04d5f8782f0b-estoque-e85a3f410c1a` de `artifacts/rele
 
 Não houve gravação física, nova aplicação DISM ou recriação de imagens nesta etapa.
 Regressão completa: 187 casos aprovados (179 existentes + 8 novos). Identificador do binário observado: QEMU v11.1.0-12130-ge470268ff4.
+
+## Candidata 0.1.22 — desempenho
+
+A referência física 0.1.18 registra preparo inicial Estoque 1 h 09 min 55 s, validação privilegiada 12 min 55 s, gravação/inspeção/flush 11 min 33 s, verificação 1 min 48 s. O gargalo da origem é o SHA-256 sequencial dos 120,03 GB lógicos, inclusive 108 GB de zeros já comprovados pelo NTFS, além do SHA-256 dos blocos. A 0.1.22 reaproveita a equivalência integral RAW/mapa documentada em diário protegido e exige novamente a conferência dos blocos e das lacunas em leitura antes da primeira escrita. O teste dirigido em leitura com o diário real protegido `fa6ff8196d0f4c61adb02e3ac8715a36.jsonl` confirmou a seleção da prova para o mapa exato do KingFast UEFI Estoque 0.1.18. Diários incompletos, hashes/geometria diferentes, mapas modificados e provas de validação apenas incremental não autorizam a otimização.
+
+| Ensaio | Integral | Otimizado | Escopo |
+| --- | ---: | ---: | --- |
+| RAW NTFS sintético de 2 GiB, 269.484.032 bytes efetivamente lidos | 11,787 / 12,438 s (média 12,113 s) | 1,362 / 1,357 s (média 1,359 s) | Mesma origem e mapa, ordem integral/mapa/mapa/integral. Redução de 88,8% no tempo de validação. |
+| RAW histórico UEFI Estoque de 120.034.123.776 bytes | 775 s (registro físico anterior) | 119,389 s | Leitura atual do arquivo, 11.740.798.976 bytes lidos, 108.293.324.800 bytes comprovados esparsos, 98,34 MB/s; condições distintas, redução observada de 84,6%, sem nova clonagem. |
+
+Evidências locais `artifacts/source-bench-a5e817e14ffc447ea10aeb8ea4efc1c6/source-validation.json`, `artifacts/source-validation-018-estoque-022.json`. SHA-256 exato do mapa histórico `8C14498AEF45AB8F41E538998650E709F42851783FE089D7C7099F591219CA99`; RAW `B87352DC4D9DD7B8F434AD6E2C3CFF3EEFBBC3F431A6E176D7E7C4B18F4A04EB`. Esses resultados medem a validação da origem, não o tempo global nem a taxa USB. A primeira validação sem histórico confiável mantém SHA-256 integral. O pacote Estoque atual pode ter hash diferente do perfil histórico; não se alterou seu conteúdo para o benchmark.
+
+Os testes de preparação virtual simulada confirmam que uma base UEFI básica compacta pode receber o pacote corporativo uma única vez a 48 GiB e então ser expandida; a segunda capacidade pode reutilizar o mestre Estoque sem provisionar novamente. RAW e mapa exatos continuam dispensando DISM, adaptação, exportação e selamento. A redução física no preparo e na gravação permanece sem nova medição.
+
+A decisão de manter uma fila e blocos de 4 MiB segue os ensaios aprovados de [clonagem inteligente](sparse-clone-0.1.16.md), nos quais as combinações de buffers e paralelismo tiveram resultados próximos ou piores. Sem prova universal de zeros em SSD reutilizado, a inspeção das lacunas do destino permanece; o tempo dessa etapa depende da capacidade, mídia e ponte. Métricas separam os dados da imagem, leitura das lacunas, resíduos escritos, flush e releitura posterior. BOT, USB/NVMe, 512e e 4Kn mantêm as limitações 0.1.20; a portabilidade 0.1.21 é preservada.
+
+Regressão completa: 197 testes aprovados (187 anteriores e 10 novos), mais a verificação dirigida do diário protegido real. Nenhuma gravação física, DISM ou reconstrução de imagem Windows foi realizada. Nova homologação física dependerá da autorização do operador.

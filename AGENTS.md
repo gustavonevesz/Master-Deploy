@@ -28,6 +28,8 @@
 
 - Candidata 0.1.21: resolva executáveis e dados por diretórios especiais do Windows e cache configurável por perfil, valide o volume antes de usar, preserve a identificação por handle da origem RAW e selecione WHPX somente após sondagem do QEMU, com TCG como alternativa. Distribua runtime e instalador juntos; licenças, proveniência e homologação por estação continuam critérios de publicação. Preserve selos e topologia do cache ao migrar; não dependa de SDK, Visual Studio, caminhos de laboratório ou nomes de usuários. Consulte o manual e a matriz de qualificação.
 
+- Candidata 0.1.22: reutilize prova integral anterior somente de diário privilegiado com ACL verificada, mesma geometria, SHA-256 RAW e hash exato do mapa. Revalide todos os blocos e as lacunas da origem no handle atual; sem prova confiável, execute a conferência integral. Preserve a fila única, a limpeza comprovada de resíduos no destino e o flush. Registre métricas de cada fase e compare em condições equivalentes. Consulte a matriz de qualificação.
+
 ## Segurança
 
 - Nenhum adaptador pode apagar, formatar ou alterar discos internos. Rejeite identidade incompleta, evidência contraditória, condições incertas e autorizações vencidas.

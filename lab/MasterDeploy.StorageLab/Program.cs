@@ -23,6 +23,12 @@ internal static class Program
                 case ["sparse-check", var checkArtifacts]:
                     LabSparseClone.CheckFixtures(checkArtifacts);
                     return 0;
+                case ["bench-source-validation", var sourceArtifacts]:
+                    Console.WriteLine(LabSparseBenchmark.RunSourceValidation(sourceArtifacts));
+                    return 0;
+                case ["measure-validated-source", var measuredRaw, var measuredMap, var expectedMapHash]:
+                    LabSparseClone.MeasureSealedSource(measuredRaw, measuredMap, expectedMapHash);
+                    return 0;
                 case ["bench-sparse", var benchmarkArtifacts]:
                     Console.WriteLine(LabSparseBenchmark.RunAsync(benchmarkArtifacts).GetAwaiter().GetResult());
                     return 0;

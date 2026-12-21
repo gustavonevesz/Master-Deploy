@@ -196,6 +196,61 @@ public sealed class PhysicalExecutorTests
         Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("full", true)]
+    [InlineData("legacy", true)]
+    [InlineData("cached", false)]
+    [InlineData("partial", false)]
+    [InlineData("changed-map", false)]
+    [InlineData("changed-raw", false)]
+    [InlineData("changed-geometry", false)]
+    [InlineData("changed-operation", false)]
+    public void OnlyExactCompletedFullSourceValidationAuthenticatesManifest(string scenario, bool expected)
+    {
+        var operation = Guid.NewGuid();
+        string mapHash = new('D', 64);
+        var rows = new List<PhysicalTransferEntry>
+        {
+            new(operation, Now, "Validando destino e origem", 0, 0, 0, false,
+                JsonSerializer.Serialize(new { Mode = "Inteligente", Geometry, RawSha256 = RawHash, SparseManifestSha256 = mapHash })),
+            new(operation, Now, scenario == "cached" ? "Conferindo o RAW com prova integral anterior" : "Conferindo o RAW e todas as faixas do mapa selado", 0, 0, 0, false, null)
+        };
+        if (scenario is "legacy" or "partial")
+        {
+            rows.Add(new(operation, Now, "Bloqueando volumes do SSD autorizado", 0, 0, 0, false, null));
+            rows.Add(new(operation, Now, "Intenção de gravação inteligente", 0, 0, 0, false, null));
+            rows.Add(new(operation, Now, scenario == "partial" ? "Sessão interrompida" : "Gravação e releitura pelo handle concluídas", 512, 512, 512, true, null));
+        }
+        else
+            rows.Add(new(scenario == "changed-operation" ? Guid.NewGuid() : operation, Now, "Validação integral do RAW concluída", 0, 0, 0, false, null));
+        using var reader = new StringReader(string.Join('\n', rows.Select(row => JsonSerializer.Serialize(row))));
+        Assert.Equal(expected, PhysicalTransferJournal.HasFullSourceValidation(reader, operation,
+            scenario == "changed-geometry" ? Geometry with { Bytes = Geometry.Bytes + 512 } : Geometry,
+            scenario == "changed-raw" ? new string('F', 64) : RawHash,
+            scenario == "changed-map" ? new string('F', 64) : mapHash, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AuthenticatedMapStillRejectsChangesInDataAndOmittedRanges(bool changedOutsideMap)
+    {
+        var data = new byte[1536];
+        data[0] = 7;
+        var map = new SparseCloneSeal(1, data.Length, Convert.ToHexString(SHA256.HashData(data)),
+            [new(0, 512, Convert.ToHexString(SHA256.HashData(data.AsSpan(0, 512))))]);
+        using var unchanged = new MemoryStream(data);
+        var original = SectorTransfer.ValidateSparseSource(unchanged, map, 512, CancellationToken.None);
+        var cached = SectorTransfer.ValidatePreviouslyVerifiedSparseSource(unchanged, map, 512, CancellationToken.None);
+        Assert.Equal(original.BytesRead, cached.BytesRead);
+        Assert.Equal(1536, original.FullHashBytes);
+        Assert.Equal(0, cached.FullHashBytes);
+        Assert.Equal(512, cached.BlockHashBytes);
+        data[changedOutsideMap ? 512 : 0] = 9;
+        using var changed = new MemoryStream(data);
+        Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidatePreviouslyVerifiedSparseSource(changed, map, 512, CancellationToken.None));
+    }
+
     [Fact]
     public void NtfsAllocationProofSkipsOnlyUnallocatedRangesAndRejectsOmittedData()
     {
@@ -224,7 +279,13 @@ public sealed class PhysicalExecutorTests
             Assert.NotNull(proof);
             Assert.True(proof(1 << 20, 1 << 20));
             Assert.False(proof(0, 512));
-            SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None, proveUnallocated: proof);
+            var full = SectorTransfer.ValidateSparseSource(source, map, 512, CancellationToken.None, proveUnallocated: proof);
+            var cached = SectorTransfer.ValidatePreviouslyVerifiedSparseSource(source, map, 512, CancellationToken.None, proveUnallocated: proof);
+            Assert.Equal(full.BytesRead, cached.BytesRead);
+            Assert.Equal(source.Length, cached.BytesRead + cached.ProvenZeroBytes);
+            Assert.Equal(0, cached.FullHashBytes);
+            Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidatePreviouslyVerifiedSparseSource(source,
+                map with { Blocks = blocks[..^1] }, 512, CancellationToken.None, proveUnallocated: proof));
             Assert.Throws<InvalidDataException>(() => SectorTransfer.ValidateSparseSource(source,
                 map with { Blocks = blocks[..^1] }, 512, CancellationToken.None, proveUnallocated: proof));
         }

@@ -69,6 +69,41 @@ internal static class LabSparseBenchmark
         return report;
     }
 
+    internal static string RunSourceValidation(string artifacts)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetFullPath(artifacts), $"source-bench-{Guid.NewGuid():N}"));
+        var path = Path.Combine(folder.FullName, "source.raw");
+        const long capacity = 2L << 30;
+        try
+        {
+            using (var source = File.OpenHandle(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                MarkSparse(source);
+                RandomAccess.SetLength(source, capacity);
+                SeedSource(source, capacity);
+                RandomAccess.FlushToDisk(source);
+            }
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.RandomAccess);
+            var seal = LabSparseClone.Generate(input.SafeFileHandle, null);
+            var proof = MasterDeploy.Windows.AllocatedFileRanges.TryProveUnallocated(input.SafeFileHandle, capacity);
+            var results = new List<object>();
+            foreach (bool full in new[] { true, false, false, true })
+            {
+                var timer = Stopwatch.StartNew();
+                var validation = full
+                    ? MasterDeploy.Application.SectorTransfer.ValidateSparseSource(input, seal, 512, CancellationToken.None, proveUnallocated: proof)
+                    : MasterDeploy.Application.SectorTransfer.ValidatePreviouslyVerifiedSparseSource(input, seal, 512, CancellationToken.None, proveUnallocated: proof);
+                results.Add(new { FullHash = full, Validation = validation, Seconds = timer.Elapsed.TotalSeconds,
+                    ReadBytesPerSecond = validation.BytesRead / timer.Elapsed.TotalSeconds });
+            }
+            var report = Path.Combine(folder.FullName, "source-validation.json");
+            File.WriteAllText(report, JsonSerializer.Serialize(new { Scope = "Arquivo virtual NTFS descartável, mesma origem e mapa", seal.RawSha256,
+                CacheOrder = "integral, mapa, mapa, integral", Results = results }, new JsonSerializerOptions { WriteIndented = true }));
+            return report;
+        }
+        finally { File.Delete(path); }
+    }
+
     private static async Task<TrialResult> RunTrialAsync(Trial trial, SafeFileHandle source, string input, string path,
         long capacity, ImageRange[] ranges, ImageRange[] holes, string fullHash, string mappedHash)
     {

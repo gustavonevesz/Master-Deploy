@@ -434,6 +434,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             return;
         var receipt = verify ? completedWrite : null;
         var elapsed = Stopwatch.StartNew();
+        var operationId = Guid.NewGuid();
+        var started = DateTimeOffset.UtcNow;
+        double inspectionSeconds = 0, requestStart = 0;
+        ArtifactPreparationMetrics? preparationMetrics = null;
         var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         clock.Tick += (_, _) => UpdateElapsed();
         UpdateElapsed();
@@ -459,6 +463,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             SetPhysicalStatus("Identificando a edição da ISO…");
             var source = await Task.Run(() => DeploymentMedia.InspectAsync(iso.Entry.Path, cancellation.Token,
                 iso.Entry.LastInspection, firmware), cancellation.Token);
+            inspectionSeconds = elapsed.Elapsed.TotalSeconds;
             var artifacts = receipt is null
                 ? await Task.Run(async () =>
                 {
@@ -469,10 +474,12 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 : null;
             if (revision != storageSession.NotificationRevision)
                 throw new IOException("O Windows registrou uma mudança de disco. Selecione o SSD novamente.");
-            var plan = new PhysicalPlan(Guid.NewGuid(), disk, source, DateTimeOffset.UtcNow, firmware, stockSha256);
+            preparationMetrics = artifacts?.Metrics;
+            var plan = new PhysicalPlan(operationId, disk, source, DateTimeOffset.UtcNow, firmware, stockSha256);
             string rawPath = artifacts?.Raw ?? receipt!.Value.RawPath;
             SetPhysicalStatus(verify ? "Aguardando autorização do Windows para a releitura integral…" :
                 "Aguardando a identificação nativa do SSD. A gravação exige uma confirmação separada.");
+            requestStart = elapsed.Elapsed.TotalSeconds;
             var result = await PhysicalProtocol.RequestArtifactAsync(new(plan, rawPath, receipt?.Challenge, artifacts?.Map),
                 verify ? null : Confirm, cancellation.Token, physicalProgress);
             if (result is { Status: "Gravado", Challenge: { } challenge })
@@ -515,11 +522,31 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             clock.Stop();
             elapsed.Stop();
             UpdateElapsed();
+            SaveTiming();
             IsPhysicalTransferRunning = false;
             checkingPhysical = null;
             Changed(nameof(IsPhysicalTransferRunning));
             Changed(nameof(CanConfigure));
             Changed(nameof(IsBusyOperation));
+        }
+
+        void SaveTiming()
+        {
+            try
+            {
+                var directory = Directory.CreateDirectory(Path.Combine(HostEnvironment.DataRoot, "PhysicalChecks", "Transfers"));
+                using var file = new FileStream(Path.Combine(directory.FullName, $"{operationId:N}.json"), FileMode.CreateNew,
+                    FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
+                JsonSerializer.Serialize(file, new { Operation = operationId, Started = started, Finished = DateTimeOffset.UtcNow,
+                    Mode = verify ? "Releitura independente" : "Criar SSD", InspectionSeconds = inspectionSeconds, Preparation = preparationMetrics,
+                    ElevatedRequestSeconds = requestStart > 0 ? elapsed.Elapsed.TotalSeconds - requestStart : 0,
+                    TotalSeconds = elapsed.Elapsed.TotalSeconds, Result = PhysicalStatus });
+                file.Flush(flushToDisk: true);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                SetPhysicalStatus($"{PhysicalStatus} Não foi possível salvar as métricas: {error.Message}");
+            }
         }
 
         void UpdateElapsed()

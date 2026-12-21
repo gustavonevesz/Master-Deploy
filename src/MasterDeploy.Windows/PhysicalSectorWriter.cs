@@ -86,19 +86,27 @@ internal static class PhysicalSectorWriter
                 DeploymentImageSpec.ValidateGptSignatures(source, geometry.Bytes);
             if (manifest is not null)
             {
-                progress?.Invoke("Conferindo a integridade do RAW e do mapa…");
-                journal.Record("Conferindo o RAW e todas as faixas do mapa selado");
+                var previous = PhysicalTransferJournal.FindFullSourceValidation(journalFolder, plan.Id, geometry, seal.Sha256, manifest.Sha256, token);
+                progress?.Invoke(previous.HasValue ? "Conferindo os blocos e lacunas com validação integral anterior…" : "Conferindo a integridade do RAW e do mapa…");
+                journal.Record(previous.HasValue ? "Conferindo o RAW com prova integral anterior" : "Conferindo o RAW e todas as faixas do mapa selado",
+                    detail: previous?.ToString("N"));
                 var sourceClock = System.Diagnostics.Stopwatch.StartNew();
                 var lastReport = TimeSpan.Zero;
                 var proveUnallocated = AllocatedFileRanges.TryProveUnallocated(source.SafeFileHandle, source.Length);
-                SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token, bytes =>
+                void ReportSource(long bytes)
                 {
                     var elapsed = sourceClock.Elapsed;
                     if (progress is null || elapsed - lastReport < TimeSpan.FromSeconds(4))
                         return;
                     lastReport = elapsed;
                     progress(JournaledSectorTransfer.DescribeProgress("Conferindo RAW e mapa", bytes, geometry.Bytes, elapsed));
-                }, proveUnallocated);
+                }
+                var validation = previous.HasValue
+                    ? SectorTransfer.ValidatePreviouslyVerifiedSparseSource(source, manifest.Seal, geometry.LogicalSector, token, ReportSource, proveUnallocated)
+                    : SectorTransfer.ValidateSparseSource(source, manifest.Seal, geometry.LogicalSector, token, ReportSource, proveUnallocated);
+                journal.Record(previous.HasValue ? "Validação do mapa e dos setores concluída" : "Validação integral do RAW concluída",
+                    detail: JsonSerializer.Serialize(new { Validation = validation, Seconds = sourceClock.Elapsed.TotalSeconds, PreviousOperation = previous,
+                        ReadBytesPerSecond = validation.BytesRead / Math.Max(sourceClock.Elapsed.TotalSeconds, 0.001) }));
             }
             var evidence = await PhysicalPreflightReader.ReadAsync(plan.Target, plan.Source.Path, token, checkRecovery: true);
             if (evidence.IdentificationIssues.Count != 0)

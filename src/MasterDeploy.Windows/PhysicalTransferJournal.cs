@@ -82,6 +82,76 @@ internal sealed class PhysicalTransferJournal(string path, Guid operation) : IDi
         file.Flush(flushToDisk: true);
     }
 
+    // The historical journal is writable only by administrators, and prior full validation preceded any write intent.
+    // An ordinary desktop cache or timestamps alone never authenticate a sparse manifest.
+    internal static Guid? FindFullSourceValidation(string directory, Guid current, DiskGeometry geometry, string rawSha256,
+        string manifestSha256, CancellationToken token)
+    {
+        PhysicalProtocol.RequireOperationalDirectory(directory);
+        foreach (var path in Directory.EnumerateFiles(directory, "*.jsonl").OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var operation) || operation == current)
+                continue;
+            try
+            {
+                PhysicalProtocol.RequireOperationalFile(path);
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (file.Length is <= 0 or > (64L << 20))
+                    continue;
+                using var reader = new StreamReader(file);
+                if (HasFullSourceValidation(reader, operation, geometry, rawSha256, manifestSha256, token))
+                    return operation;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+            {
+                // A missing or untrusted proof only disables the optimization.
+            }
+        }
+        return null;
+    }
+
+    internal static bool HasFullSourceValidation(TextReader reader, Guid operation, DiskGeometry geometry,
+        string rawSha256, string manifestSha256, CancellationToken token)
+    {
+        var first = ReadEntry();
+        if (first is not { Stage: "Validando destino e origem", AcknowledgedBytes: 0, Flushed: false, Detail: { } detail })
+            return false;
+        using var metadata = JsonDocument.Parse(detail);
+        var root = metadata.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Mode", out var mode) || mode.GetString() != "Inteligente" ||
+            !root.TryGetProperty("RawSha256", out var raw) || !string.Equals(raw.GetString(), rawSha256, StringComparison.OrdinalIgnoreCase) ||
+            !root.TryGetProperty("SparseManifestSha256", out var map) || !string.Equals(map.GetString(), manifestSha256, StringComparison.OrdinalIgnoreCase) ||
+            !root.TryGetProperty("Geometry", out var recorded) || recorded.Deserialize<DiskGeometry>() != geometry)
+            return false;
+        var second = ReadEntry();
+        if (second is not { Stage: "Conferindo o RAW e todas as faixas do mapa selado", AcknowledgedBytes: 0, Flushed: false })
+            return false;
+        var third = ReadEntry();
+        if (third is { Stage: "Validação integral do RAW concluída", AcknowledgedBytes: 0, Flushed: false })
+            return true;
+        // Legacy journals recorded the complete validation indirectly, before the volume lock and write intent.
+        if (third is not { Stage: "Bloqueando volumes do SSD autorizado", AcknowledgedBytes: 0, Flushed: false } ||
+            ReadEntry() is not { Stage: "Intenção de gravação inteligente", AcknowledgedBytes: 0, Flushed: false })
+            return false;
+        while (ReadEntry() is { } entry)
+        {
+            if (entry.Stage == "Sessão interrompida" || entry.Stage == "Falha antes da transferência")
+                return false;
+            if (entry.Stage == "Gravação e releitura pelo handle concluídas")
+                return entry.Flushed && entry.AcknowledgedBytes > 0 && entry.VerifiedBytes >= entry.AcknowledgedBytes;
+        }
+        return false;
+
+        PhysicalTransferEntry? ReadEntry()
+        {
+            token.ThrowIfCancellationRequested();
+            var line = reader.ReadLine();
+            var entry = line is null ? null : JsonSerializer.Deserialize<PhysicalTransferEntry>(line);
+            return entry?.Operation == operation ? entry : null;
+        }
+    }
+
     public void Dispose() => file.Dispose();
 }
 
@@ -93,7 +163,7 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     private long? attemptedStart;
     private bool windowClearsZeros;
     private bool flushed;
-    private long readAfterFlush, scannedBeforeFlush;
+    private long readAfterFlush, scannedBeforeFlush, gapBytesRead, dataBytesWritten;
     private readonly Dictionary<long, long> inspectedGaps = new();
     private readonly HashSet<long> clearedWindows = new();
     private readonly System.Diagnostics.Stopwatch phaseClock = System.Diagnostics.Stopwatch.StartNew();
@@ -120,6 +190,8 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         SectorTransfer.CopySparseAndVerify(source, manifest, capacity, sectorSize, this,
             () => Record("Intenção de gravação inteligente"), token);
         ConfirmRead(ReuseUnchangedZeros ? readAfterFlush : capacity);
+        Record("Métricas da verificação", JsonSerializer.Serialize(new { Seconds = phaseClock.Elapsed.TotalSeconds,
+            BytesRead = readAfterFlush, ReadBytesPerSecond = readAfterFlush / Math.Max(phaseClock.Elapsed.TotalSeconds, 0.001) }));
         if (ReuseUnchangedZeros)
             Record("Cobertura da verificação inteligente",
                 $"Após flush: {readAfterFlush} bytes relidos. Antes do flush: {capacity - readAfterFlush} bytes confirmados zerados e sem escrita.");
@@ -156,7 +228,10 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
         disk.Write(offset, bytes);
         accepted += bytes.Length;
         if (!clearsZeros)
+        {
+            dataBytesWritten += bytes.Length;
             scannedBeforeFlush += bytes.Length;
+        }
         ReportProgress();
     }
 
@@ -199,7 +274,10 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
             }
             read += data.Length;
             if (clear)
+            {
+                gapBytesRead += data.Length;
                 scannedBeforeFlush += data.Length;
+            }
             else
                 readAfterFlush += data.Length;
             ReportProgress();
@@ -243,11 +321,14 @@ internal sealed class JournaledSectorTransfer(ISectorDestination disk, PhysicalT
     {
         Progress?.Invoke("Confirmando a persistência dos dados no SSD…");
         Record("Iniciando flush");
+        var flushClock = System.Diagnostics.Stopwatch.StartNew();
         disk.Flush();
         flushed = true;
+        Record("Flush concluído", JsonSerializer.Serialize(new { Seconds = phaseClock.Elapsed.TotalSeconds,
+            FlushSeconds = flushClock.Elapsed.TotalSeconds, DataBytesWritten = dataBytesWritten, ZeroBytesWritten = accepted - dataBytesWritten,
+            DestinationGapBytesRead = gapBytesRead, BytesWritten = accepted, WriteBytesPerSecond = accepted / Math.Max(phaseClock.Elapsed.TotalSeconds, 0.001) }));
         phaseClock.Restart();
         previousReport = TimeSpan.Zero;
-        Record("Flush concluído");
         Progress?.Invoke("Verificando os setores gravados…");
     }
 }

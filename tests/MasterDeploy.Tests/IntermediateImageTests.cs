@@ -535,42 +535,49 @@ public sealed class IntermediateImageTests
                 JsonSerializer.Serialize(new { Directory = basicSession.FullName, PreparedImage = basic }));
             var session = cache.CreateSubdirectory("corporate");
             var spec = new DeploymentImageSpec(target, Source.Edition.Index, Source.Sha256, Firmware.Uefi, stockHash);
-            string expectedBase = basic;
-            string expectedHash = imageHash;
+            string? preparedStock = null;
             var calls = new List<string>();
             var result = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
-                session.FullName, true, (_, _, args, _, _) =>
+                session.FullName, true, (_, work, args, _, _) =>
                 {
                     calls.Add(args[0]);
                     if (args[0] == "adapt-uefi-whpx")
                     {
                         Assert.True(expand);
-                        Assert.Equal(basic, args[4]);
-                        expectedBase = Seed(session, null, target.Bytes, "run-expanded");
-                        expectedHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(expectedBase, "target.qcow2"))));
-                        return Task.FromResult($"MD|result|{expectedBase}");
+                        Assert.Equal(preparedStock, args[4]);
+                        Assert.Equal(stockHash, args[8]);
+                        var derived = Seed(new DirectoryInfo(work), stockHash, long.Parse(args[5], System.Globalization.CultureInfo.InvariantCulture), "run-expanded");
+                        // Real adaptation reports preserve the original master SHA-256.
+                        var report = Path.Combine(derived, "relatorio.json");
+                        var data = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(report))!.AsObject();
+                        data["GoldenSource"] = JsonSerializer.SerializeToNode(new { Sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(preparedStock!, "target.qcow2")))) });
+                        File.WriteAllText(report, data.ToJsonString());
+                        return Task.FromResult($"MD|result|{derived}");
                     }
                     Assert.Equal("uefi-whpx", args[0]);
-                    Assert.Equal(new[] { "stock.zip", stockHash, Path.Combine(expectedBase, "target.qcow2"), expectedHash }, args[7..]);
-                    return Task.FromResult($"MD|result|{Seed(session, stockHash, target.Bytes)}");
+                    Assert.Equal(new[] { "stock.zip", stockHash, Path.Combine(basic, "target.qcow2"), imageHash }, args[7..]);
+                    Assert.Equal(Geometry.Bytes.ToString(System.Globalization.CultureInfo.InvariantCulture), args[5]);
+                    preparedStock = Seed(new DirectoryInfo(work), stockHash, Geometry.Bytes);
+                    return Task.FromResult($"MD|result|{preparedStock}");
                 }, new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
             Assert.Null(result.Error);
-            Assert.Equal(expand ? new[] { "adapt-uefi-whpx", "uefi-whpx" } : new[] { "uefi-whpx" }, calls);
-            Assert.Equal(expand ? expectedBase : null, result.BasicImage);
+            Assert.Equal(expand ? new[] { "uefi-whpx", "adapt-uefi-whpx" } : new[] { "uefi-whpx" }, calls);
+            Assert.Equal(preparedStock, result.GoldenImage);
             Assert.NotEqual(basic, result.PreparedImage);
             Assert.Equal(header, File.ReadAllBytes(Path.Combine(basic, "target.qcow2")));
             var reuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec, false, "runner", "qemu",
-                cache.CreateSubdirectory("reuse").FullName, true, (_, _, _, _, _) => throw new InvalidOperationException(),
+                cache.CreateSubdirectory("reuse").FullName, true, (_, _, args, _, _) => throw new InvalidOperationException(args[0]),
                 new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
+            Assert.Null(reuse.Error);
             Assert.True(reuse.Reused);
             Assert.Equal(result.PreparedImage, reuse.PreparedImage);
             if (expand)
             {
-                var basicReuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec with { StockSha256 = null }, false, "runner", "qemu",
-                    cache.CreateSubdirectory("reuse-basic").FullName, true, (_, _, args, _, _) => throw new InvalidOperationException(args[0]),
-                    new Progress<string>(), CancellationToken.None, cache.FullName);
-                Assert.Null(basicReuse.Error);
-                Assert.Equal(expectedBase, basicReuse.PreparedImage);
+                var compactReuse = await ImagePreparationClient.RunWorkflowAsync(Source, spec with { Geometry = Geometry }, false, "runner", "qemu",
+                    cache.CreateSubdirectory("reuse-compact").FullName, true, (_, _, args, _, _) => throw new InvalidOperationException(args[0]),
+                    new Progress<string>(), CancellationToken.None, cache.FullName, stockPath: "stock.zip");
+                Assert.Null(compactReuse.Error);
+                Assert.Equal(preparedStock, compactReuse.PreparedImage);
             }
         }
         finally

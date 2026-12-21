@@ -32,6 +32,17 @@ internal static class LabSparseClone
         }));
     }
 
+    internal static void MeasureSealedSource(string raw, string manifest, string expectedManifestHash)
+    {
+        var seal = ReadSeal(manifest, expectedManifestHash);
+        using var source = new FileStream(OpenRaw(raw), FileAccess.Read, bufferSize: 1);
+        var timer = Stopwatch.StartNew();
+        var proof = MasterDeploy.Windows.AllocatedFileRanges.TryProveUnallocated(source.SafeFileHandle, source.Length);
+        var validation = SectorTransfer.ValidatePreviouslyVerifiedSparseSource(source, seal, 512, CancellationToken.None, proveUnallocated: proof);
+        Console.WriteLine(JsonSerializer.Serialize(new { Scope = "Leitura de arquivo RAW com hash de mapa fornecido pelo ensaio", ManifestSha256 = expectedManifestHash,
+            seal.RawSha256, Validation = validation, Seconds = timer.Elapsed.TotalSeconds, ReadBytesPerSecond = validation.BytesRead / timer.Elapsed.TotalSeconds }));
+    }
+
     internal static void Clone(string raw, string manifest, string manifestHash, string artifacts)
     {
         var seal = ReadSeal(manifest, manifestHash);

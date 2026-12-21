@@ -196,3 +196,29 @@ Os testes de preparação virtual simulada confirmam que uma base UEFI básica c
 A decisão de manter uma fila e blocos de 4 MiB segue os ensaios aprovados de [clonagem inteligente](sparse-clone-0.1.16.md), nos quais as combinações de buffers e paralelismo tiveram resultados próximos ou piores. Sem prova universal de zeros em SSD reutilizado, a inspeção das lacunas do destino permanece; o tempo dessa etapa depende da capacidade, mídia e ponte. Métricas separam os dados da imagem, leitura das lacunas, resíduos escritos, flush e releitura posterior. BOT, USB/NVMe, 512e e 4Kn mantêm as limitações 0.1.20; a portabilidade 0.1.21 é preservada.
 
 Regressão completa: 197 testes aprovados (187 anteriores e 10 novos), mais a verificação dirigida do diário protegido real. Nenhuma gravação física, DISM ou reconstrução de imagem Windows foi realizada. Nova homologação física dependerá da autorização do operador.
+### Homologação física 0.1.22 — KingFast Legacy · 21/12/2026
+
+O instalador 0.1.22 (`801ee60`) conferiu 1.006 componentes em paralelo às versões instaladas. Pelo botão Criar SSD, o operador confirmou a gravação no KingFast UASP de 120.034.123.776 bytes, ATA final 0012, chave nativa `12093E7E0EB18A6413F6FC72DD69980CFCEAB1119350088B3EA3ECC698D8C599`, setores 512/512, alinhamento 0. Kingston interno identificado como boot/sistema. Windows 10 Pro x64 básico, Legacy/MBR, RAW `98A4D577716093D448B32DA33A89BEE25CE8AA74ED7FC6B180D1A1990EE7F518`, mapa `328F611B324F979CAE0A16EA806ED8C535FAC91CF0814F9D5E93DC8689E80B7E`. O diário protegido anterior `aa102f451ff4405ca4726a79cc2f4348` confirmou a equivalência integral exata. Nenhuma preparação, adaptação, exportação, selamento ou DISM foi repetido.
+
+| Fase | Medição |
+| --- | ---: |
+| Inspeção ISO (cache) | 0,145 s |
+| Localização RAW/mapa | 0,065 s |
+| Clique até início da escrita | 3 min 45,8 s |
+| Validação da origem | 145,878 s (2 min 26 s) |
+| Gravação, inspeção de lacunas e flush | 805,543 s (13 min 26 s) |
+| Flush | 0,009 s |
+| Verificação pós-flush | 131,784 s (2 min 12 s) |
+| Operação total | 1.163,884 s (19 min 24 s) |
+
+Origem: 10.867.703.808 bytes lidos e hashes de todos os blocos aprovados; 109.166.419.968 bytes confirmados esparsos pelo NTFS. O SHA-256 integral previamente comprovado foi reutilizado; a origem foi validada no handle atual. Gravação: 10.867.703.808 bytes de dados, 7.637.721.088 bytes de limpeza de resíduos, total de 18.505.424.896 bytes escritos, velocidade efetiva média de 22,97 MB/s incluindo inspeção de lacunas e flush. A leitura das lacunas no destino totalizou 109.166.419.968 bytes. Pós-flush: 18.505.424.896 bytes relidos e verificados a 140,42 MB/s; 101.528.698.880 bytes confirmados zero antes do flush e preservados, cobrindo os 120.034.123.776 bytes. O auxiliar encerrou e a interface liberou a ejeção. O host ainda apresentou o esquema GPT anterior no inventário imediatamente após encerrar o handle. A inicialização em Legacy no computador de destino permanece pendente; não foi realizada releitura integral após reconexão.
+
+Comparação com as rodadas físicas anteriores (mesmo SSD, conteúdo prévio e perfis distintos):
+
+| Versão/perfil | Clique até escrita | Gravação/flush | Verificação | Total | Escritos |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.1.16 Legacy básico | 14m26s | 9m57s | 9m18s | 33m41s | 10,88 GB |
+| 0.1.18 UEFI Estoque | 14m38s | 11m33s | 1m48s | 27m59s | 11,89 GB |
+| 0.1.22 Legacy básico | 3m46s | 13m26s | 2m12s | 19m24s | 18,51 GB |
+
+No comparativo histórico com a 0.1.16 Legacy, a operação total reduziu 42,4%, mesmo com 7,62 GB adicionais escritos por diferenças e resíduos no destino. A comparação de validação de origem isolada com a 0.1.18 Estoque (12m55s) apresenta 81,2% de redução observada, com perfis diferentes. A etapa de gravação aumentou devido a conteúdo anterior distinto e limpeza adicional, portanto a diferença não estabelece regressão isolada do motor. A homologação de desempenho e integridade no handle foi concluída. Os controles físicos e o motor permaneceram ativos sem intervenção adicional. Evidência local `artifacts/masterdeploy-0.1.22-kingfast-legacy.json`; diário protegido `PhysicalTransfers/8e403f74904d45939b8326b41b22b493.jsonl`; métricas do desktop `%LOCALAPPDATA%/MasterDeploy/PhysicalChecks/Transfers/8e403f74904d45939b8326b41b22b493.json`.

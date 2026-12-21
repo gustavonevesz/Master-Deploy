@@ -2,6 +2,8 @@ param([string]$Dotnet = 'dotnet', [Parameter(Mandatory)][string]$QemuDistributio
     [string]$StockCatalog, [string]$StockWallpaper, [string]$StockLogo, [string]$StockExtensions)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+$stockAssets = Join-Path $root 'assets/stock'
+if ($StockCatalog -and !$StockWallpaper -and !$StockLogo) { $StockWallpaper = Join-Path $stockAssets 'wallpaper.png' }
 $qemuSource = (Resolve-Path -LiteralPath $QemuDistribution).ProviderPath
 if ($StockCatalog) { $StockCatalog = (Resolve-Path -LiteralPath $StockCatalog).ProviderPath }
 if ($StockWallpaper) { $StockWallpaper = (Resolve-Path -LiteralPath $StockWallpaper).ProviderPath }
@@ -95,11 +97,12 @@ try {
             }
             if ($StockWallpaper) {
                 $ext = [IO.Path]::GetExtension($StockWallpaper)
-                if ($ext -notin '.bmp', '.jpg', '.jpeg') { throw 'O papel de parede precisa estar em BMP ou JPG.' }
+                if ($ext -notin '.bmp', '.jpg', '.jpeg', '.png') { throw 'O papel de parede precisa estar em PNG, BMP ou JPG.' }
                 $items += @{ Path = $StockWallpaper; Name = "wallpaper$ext" }
             }
             if ($StockLogo) { $items += @{ Path = $StockLogo; Name = 'logo.png' } }
             if ($StockExtensions) { $items += @{ Path = $StockExtensions; Name = 'chrome-extensions.json' } }
+            foreach ($name in 'account-master.png', 'account-admin.png') { $items += @{ Path = (Join-Path $stockAssets $name); Name = $name } }
             foreach ($item in $items) {
                 if ($names.ContainsKey($item.Name)) { throw "Arquivo repetido no pacote Estoque: $($item.Name)" }
                 $names[$item.Name] = $true

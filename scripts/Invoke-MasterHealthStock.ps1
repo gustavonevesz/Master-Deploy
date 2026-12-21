@@ -216,6 +216,35 @@ function New-StockWallpaper($Folder, $Source, $Logo) {
     return $path
 }
 
+function Set-StockAccountPicture($Account, $Folder, $Source, [string]$RegistryRoot = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users') {
+    if (!$Source -or !(Test-Path -LiteralPath $Source)) { return }
+    if ($Account.Name -notin 'Admin', 'Master' -or $Account.SID.Value -notmatch '^S-1-5-21-(?:\d+-){3}\d+$') { throw 'Conta local Estoque invalida.' }
+    Add-Type -AssemblyName System.Drawing
+    $destination = Join-Path $Folder ('AccountPictures\' + $Account.Name)
+    [void](New-Item -Path $destination -ItemType Directory -Force)
+    $image = [Drawing.Image]::FromFile($Source)
+    try {
+        if ($image.Width -ne $image.Height) { throw 'A foto de conta precisa ser quadrada.' }
+        foreach ($size in 32,40,48,64,96,192,200,208,240,424,448,1080) {
+            $path = Join-Path $destination "Image$size.jpg"
+            $temporary = Join-Path $destination ([Guid]::NewGuid().ToString('N') + '.jpg')
+            $bitmap = [Drawing.Bitmap]::new($size, $size)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $graphics.DrawImage($image, 0, 0, $size, $size)
+                $bitmap.Save($temporary, [Drawing.Imaging.ImageFormat]::Jpeg)
+                if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+                else { [IO.File]::Move($temporary, $path) }
+                Set-RegistryValue (Join-Path $RegistryRoot $Account.SID.Value) "Image$size" String $path
+            } finally {
+                $graphics.Dispose(); $bitmap.Dispose()
+                if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+            }
+        }
+    } finally { $image.Dispose() }
+}
+
 function Set-MasterStockConfiguration($Account, $Folder, $Source, $Logo, [string[]]$ExtensionIds) {
     $path = New-StockWallpaper $Folder $Source $Logo
     $sid = $Account.SID.Value
@@ -325,6 +354,7 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 $products = 'Chrome', 'Nextcloud', 'Thunderbird', 'Office', 'WinRAR', 'MicroSIP', 'AnyDesk', 'TeamViewer', 'Flameshot', 'Audacity', 'LibreOffice', 'Firefox'
 if ($RepairConfiguration -and ($InstallMicroSip -or $InstallerManifest)) { throw 'A reparacao de configuracao nao executa instaladores.' }
 if ($RepairConfiguration) {
+    if (!$Logo -and !$Wallpaper -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'wallpaper.png'))) { $Wallpaper = Join-Path $PSScriptRoot 'wallpaper.png' }
     if (!$Logo -and !$Wallpaper -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'logo.png'))) { $Logo = Join-Path $PSScriptRoot 'logo.png' }
     if (!$ChromeExtensions -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'chrome-extensions.json'))) { $ChromeExtensions = Join-Path $PSScriptRoot 'chrome-extensions.json' }
 }
@@ -337,7 +367,7 @@ if ($Logo) {
 if ($Logo -and $Wallpaper) { throw 'Forneca somente logomarca ou papel de parede pronto.' }
 if ($Wallpaper) {
     $Wallpaper = (Get-Item -LiteralPath $Wallpaper).FullName
-    if ([IO.Path]::GetExtension($Wallpaper) -notin '.jpg', '.jpeg', '.bmp') { throw 'Use papel de parede JPG ou BMP.' }
+    if ([IO.Path]::GetExtension($Wallpaper) -notin '.jpg', '.jpeg', '.bmp', '.png') { throw 'Use papel de parede PNG, JPG ou BMP.' }
 }
 $microSip = $installers | Where-Object Id -eq 'MicroSIP'
 $summary = [ordered]@{
@@ -375,6 +405,7 @@ $adminSid = 'S-1-5-32-544'
 $disabled = Get-LocalUser | Where-Object { $_.Name -in 'Admin', 'Master' -and !$_.Enabled }
 if ($disabled) { throw 'Revise as contas Admin ou Master desabilitadas antes de provisionar.' }
 $master = Get-LocalUser -Name Master -ErrorAction SilentlyContinue
+$admin = Get-LocalUser -Name Admin -ErrorAction SilentlyContinue
 if ($master -and $master.SID.Value -in (Get-LocalGroupMember -SID $adminSid).SID.Value) {
     throw 'A conta Master existente pertence a Administradores. Revise essa conta antes de provisionar.'
 }
@@ -385,6 +416,8 @@ if ($RepairConfiguration) {
     Set-ChromeStockPolicy -ExtensionIds $extensionIds
     Set-ChromeInitialPreferences $folder (Get-ChromeApplicationFolder)
     Set-MasterStockConfiguration $master $folder $Wallpaper $Logo $extensionIds
+    Set-StockAccountPicture $master $folder (Join-Path $PSScriptRoot 'account-master.png')
+    if ($admin) { Set-StockAccountPicture $admin $folder (Join-Path $PSScriptRoot 'account-admin.png') }
     [pscustomobject]$summary
     return
 }
@@ -443,8 +476,10 @@ if ($newHosts -cne $oldHosts) {
 Set-ChromeStockPolicy -ExtensionIds $extensionIds
 Set-ChromeInitialPreferences $folder (Get-ChromeApplicationFolder)
 Set-ChromeDefaults $folder
-[void](Get-StockAccount 'Admin' $adminSid)
+$admin = Get-StockAccount 'Admin' $adminSid
 $master = Get-StockAccount 'Master' 'S-1-5-32-545'
 Set-MasterStockConfiguration $master $folder $Wallpaper $Logo $extensionIds
+Set-StockAccountPicture $master $folder (Join-Path $PSScriptRoot 'account-master.png')
+Set-StockAccountPicture $admin $folder (Join-Path $PSScriptRoot 'account-admin.png')
 $summary.Results = @($results.Values | Where-Object { $_.Product -in $installers.Id })
 [pscustomobject]$summary

@@ -59,7 +59,7 @@ try {
         [void](New-ItemProperty -LiteralPath $runKey -Name MasterDeployStock -Value "`"$powershell`" -WindowStyle Hidden $launch" -Force)
 
         $options = @{ InstallerManifest = $catalog; TargetComputer = $env:COMPUTERNAME; Apply = $true; Confirm = $false }
-        foreach ($name in 'wallpaper.jpg', 'wallpaper.jpeg', 'wallpaper.bmp') {
+        foreach ($name in 'wallpaper.png', 'wallpaper.jpg', 'wallpaper.jpeg', 'wallpaper.bmp') {
             $path = Join-Path $PSScriptRoot $name
             if (Test-Path -LiteralPath $path) { $options.Wallpaper = $path; break }
         }

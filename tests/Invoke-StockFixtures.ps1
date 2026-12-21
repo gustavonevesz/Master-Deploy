@@ -20,6 +20,23 @@ if ((Update-NexcoreHosts $original) -cne $expected -or (Update-NexcoreHosts $exp
 
 $fixturePath = Join-Path $PSScriptRoot "../artifacts/stock-fixtures/$([Guid]::NewGuid().ToString('N'))"
 $fixture = New-Item -ItemType Directory -Path $fixturePath -Force
+$branding = Join-Path $PSScriptRoot '../assets/stock'
+$pictureKey = "HKCU:\Software\MasterDeploy.Tests\$([Guid]::NewGuid().ToString('N'))"
+$masterFixture = [pscustomobject]@{ Name = 'Master'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1001' } }
+$adminFixture = [pscustomobject]@{ Name = 'Admin'; SID = [pscustomobject]@{ Value = 'S-1-5-21-1-2-3-1002' } }
+try {
+    Set-StockAccountPicture $masterFixture $fixture.FullName (Join-Path $branding 'account-master.png') $pictureKey
+    Set-StockAccountPicture $adminFixture $fixture.FullName (Join-Path $branding 'account-admin.png') $pictureKey
+    Set-StockAccountPicture $masterFixture $fixture.FullName (Join-Path $branding 'account-master.png') $pictureKey
+    $green = (Get-ItemProperty (Join-Path $pictureKey $masterFixture.SID.Value)).Image448
+    $black = (Get-ItemProperty (Join-Path $pictureKey $adminFixture.SID.Value)).Image448
+    if ($green -eq $black -or (Get-FileHash $green).Hash -eq (Get-FileHash $black).Hash) { throw 'Account pictures are not distinct.' }
+    $img = [Drawing.Image]::FromFile($green)
+    try { if ($img.Width -ne 448 -or $img.Height -ne 448) { throw 'Unexpected account tile size.' } } finally { $img.Dispose() }
+    $approved = New-StockWallpaper $fixture.FullName (Join-Path $branding 'wallpaper.png') $null
+    $null = New-StockWallpaper $fixture.FullName (Join-Path $branding 'wallpaper.png') $null
+    if (!(Test-Path -LiteralPath $approved)) { throw 'Approved wallpaper missing.' }
+} finally { if (Test-Path -LiteralPath $pictureKey) { Remove-Item -LiteralPath $pictureKey -Recurse -Force } }
 $chromeFixture = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'chrome')
 $initialPath = Join-Path $chromeFixture.FullName 'initial_preferences'
 [IO.File]::WriteAllText($initialPath, '{"unrelated":{"keep":true},"session":{"other":31}}')

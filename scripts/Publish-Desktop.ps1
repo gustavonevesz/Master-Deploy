@@ -1,10 +1,13 @@
 param([string]$Dotnet = 'dotnet', [Parameter(Mandatory)][string]$QemuDistribution,
-    [string]$StockCatalog, [string]$StockWallpaper)
+    [string]$StockCatalog, [string]$StockWallpaper, [string]$StockLogo, [string]$StockExtensions)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $qemuSource = (Resolve-Path -LiteralPath $QemuDistribution).ProviderPath
 if ($StockCatalog) { $StockCatalog = (Resolve-Path -LiteralPath $StockCatalog).ProviderPath }
 if ($StockWallpaper) { $StockWallpaper = (Resolve-Path -LiteralPath $StockWallpaper).ProviderPath }
+if ($StockLogo) { $StockLogo = (Resolve-Path -LiteralPath $StockLogo).ProviderPath }
+if ($StockExtensions) { $StockExtensions = (Resolve-Path -LiteralPath $StockExtensions).ProviderPath }
+if ($StockWallpaper -and $StockLogo) { throw 'Selecione papel de parede pronto ou logomarca PNG.' }
 Push-Location $root
 try {
     $status = & git status --porcelain --untracked-files=normal
@@ -26,7 +29,10 @@ try {
             $wallpaperHash = (Get-FileHash -LiteralPath $StockWallpaper -Algorithm SHA256).Hash
             $build += "-$($wallpaperHash.Substring(0,12).ToLowerInvariant())"
         }
-    } elseif ($StockWallpaper) {
+        foreach ($inputFile in @($StockLogo, $StockExtensions)) {
+            if ($inputFile) { $build += "-$((Get-FileHash -LiteralPath $inputFile).Hash.Substring(0,12).ToLowerInvariant())" }
+        }
+    } elseif ($StockWallpaper -or $StockLogo -or $StockExtensions) {
         throw 'Informe o catálogo ao incluir papel de parede no pacote Estoque.'
     }
     $output = Join-Path $root "artifacts/releases/$build"
@@ -35,6 +41,8 @@ try {
     $stockEntries = @()
     if ($StockCatalog) {
         . (Join-Path $PSScriptRoot 'Invoke-MasterHealthStock.ps1')
+        if ($StockExtensions) { $null = @(Get-StockChromeExtensions $StockExtensions) }
+        if ($StockLogo -and [IO.Path]::GetExtension($StockLogo) -ne '.png') { throw 'Use logomarca oficial PNG.' }
         $stockEntries = @(Get-StockInstallPlan $StockCatalog @('Chrome', 'Nextcloud', 'Thunderbird', 'Office',
             'WinRAR', 'MicroSIP', 'AnyDesk', 'TeamViewer', 'Flameshot', 'Audacity', 'LibreOffice', 'Firefox'))
         foreach ($entry in $stockEntries) {
@@ -42,6 +50,7 @@ try {
                 'AnyDesk' { 'AnyDesk Software' }
                 'TeamViewer' { 'TeamViewer' }
                 'WinRAR' { 'win\.rar|RARLAB' }
+                'Office' { '(?:^|,\s*)O=Microsoft Corporation(?:,|$)' }
             }
             if (!$publisher) { continue }
             $sig = Get-AuthenticodeSignature -LiteralPath $entry.Path
@@ -89,6 +98,8 @@ try {
                 if ($ext -notin '.bmp', '.jpg', '.jpeg') { throw 'O papel de parede precisa estar em BMP ou JPG.' }
                 $items += @{ Path = $StockWallpaper; Name = "wallpaper$ext" }
             }
+            if ($StockLogo) { $items += @{ Path = $StockLogo; Name = 'logo.png' } }
+            if ($StockExtensions) { $items += @{ Path = $StockExtensions; Name = 'chrome-extensions.json' } }
             foreach ($item in $items) {
                 if ($names.ContainsKey($item.Name)) { throw "Arquivo repetido no pacote Estoque: $($item.Name)" }
                 $names[$item.Name] = $true

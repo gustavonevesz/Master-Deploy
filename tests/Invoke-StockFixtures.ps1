@@ -20,6 +20,50 @@ if ((Update-NexcoreHosts $original) -cne $expected -or (Update-NexcoreHosts $exp
 
 $fixturePath = Join-Path $PSScriptRoot "../artifacts/stock-fixtures/$([Guid]::NewGuid().ToString('N'))"
 $fixture = New-Item -ItemType Directory -Path $fixturePath -Force
+$chromeFixture = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'chrome')
+$initialPath = Join-Path $chromeFixture.FullName 'initial_preferences'
+[IO.File]::WriteAllText($initialPath, '{"unrelated":{"keep":true},"session":{"other":31}}')
+Set-ChromeInitialPreferences $fixture.FullName $chromeFixture.FullName
+Set-ChromeInitialPreferences $fixture.FullName $chromeFixture.FullName
+$initial = Get-Content -LiteralPath $initialPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if (!$initial.unrelated.keep -or $initial.session.other -ne 31 -or $initial.session.restore_on_startup -ne 4 -or $initial.session.startup_urls.Count -ne 2 -or !$initial.bookmark_bar.show_on_all_tabs -or !(Test-Path -LiteralPath $initial.distribution.import_bookmarks_from_file)) { throw 'Chrome initial preferences did not preserve unrelated values or set defaults.' }
+$policy = "HKCU:\Software\MasterDeploy.Tests\$([Guid]::NewGuid().ToString('N'))"
+$extensionsPath = Join-Path $fixture.FullName 'extensions.json'
+$id = 'abcdefghijklmnopabcdefghijklmnop'
+$other = 'pppppppppppppppppppppppppppppppp'
+try {
+    ConvertTo-Json -InputObject @(@{ id = $id }) | Set-Content -LiteralPath $extensionsPath -Encoding UTF8
+    $ids = @(Get-StockChromeExtensions $extensionsPath)
+    Set-RegistryValue "$policy\ExtensionInstallForcelist" '1' String $other
+    Set-ChromeStockPolicy $policy $ids
+    Set-ChromeStockPolicy $policy $ids
+    $values = Get-ItemProperty -LiteralPath $policy
+    $bookmarks = $values.ManagedBookmarks | ConvertFrom-Json
+    if ($bookmarks.Count -ne 8 -or $bookmarks[0].toplevel_name -ne 'Master Health' -or $bookmarks[1].name -ne 'Suporte Master' -or $bookmarks[7].name -ne 'Nexcore' -or $values.BookmarkBarEnabled -ne 1 -or $values.RestoreOnStartup -ne 4) { throw 'Chrome bookmark or startup policy differs.' }
+    $startup = Get-ItemProperty -LiteralPath "$policy\RestoreOnStartupURLs"
+    if ($startup.'1' -ne 'https://app.clinicanasnuvens.com.br/' -or $startup.'2' -ne 'https://admin.wetalkie.net/login.jsf') { throw 'Startup URLs differ.' }
+    $forced = Get-Item -LiteralPath "$policy\ExtensionInstallForcelist"
+    if ($forced.GetValueNames().Count -ne 2 -or $forced.GetValue('1') -ne $other -or $forced.GetValue('2') -ne "$id;https://clients2.google.com/service/update2/crx") { throw 'Extension policy did not preserve existing entries or was duplicated.' }
+    ConvertTo-Json -InputObject @(@{ id = 'not-an-id' }) | Set-Content -LiteralPath $extensionsPath -Encoding UTF8
+    $rejected = $false
+    try { $null = @(Get-StockChromeExtensions $extensionsPath) } catch { $rejected = $true }
+    if (!$rejected) { throw 'Invalid Chrome extension ID accepted.' }
+} finally { if (Test-Path -LiteralPath $policy) { Remove-Item -LiteralPath $policy -Recurse -Force } }
+
+Add-Type -AssemblyName System.Drawing
+$logoFixture = Join-Path $fixture.FullName 'logo.png'
+$logoBitmap = [Drawing.Bitmap]::new(100,50)
+$logoGraphics = [Drawing.Graphics]::FromImage($logoBitmap)
+try {
+    $logoGraphics.Clear([Drawing.Color]::White)
+    $logoBitmap.Save($logoFixture, [Drawing.Imaging.ImageFormat]::Png)
+} finally { $logoGraphics.Dispose(); $logoBitmap.Dispose() }
+$wallpaperFixture = New-StockWallpaper $fixture.FullName $null $logoFixture
+$null = New-StockWallpaper $fixture.FullName $null $logoFixture
+$image = [Drawing.Bitmap]::new($wallpaperFixture)
+try {
+    if ($image.Width -ne 3840 -or $image.Height -ne 2160 -or $image.GetPixel(0,0).ToArgb() -ne [Drawing.Color]::FromArgb(12,55,59).ToArgb() -or $image.GetPixel(1920,1080).ToArgb() -ne [Drawing.Color]::White.ToArgb()) { throw 'Wallpaper rendering differs.' }
+} finally { $image.Dispose() }
 $package = Join-Path $fixture.FullName 'chrome.msi'
 $manifest = Join-Path $fixture.FullName 'catalog.json'
 [IO.File]::WriteAllText($package, 'MSI fixture, never executed')
@@ -78,6 +122,12 @@ try {
     & (Join-Path $PSScriptRoot '../scripts/Invoke-MasterHealthStock.ps1') -Apply -TargetComputer 'MD-OTHER-TARGET' -Confirm:$false
 } catch { $rejected = $_.Exception.Message -like 'Informe o nome exato*' }
 if (!$rejected) { throw 'The mismatched computer name was accepted.' }
+$repair = & (Join-Path $PSScriptRoot '../scripts/Invoke-MasterHealthStock.ps1') -RepairConfiguration
+if (!$repair.RepairConfiguration -or $repair.ApprovedPackages.Count -ne 0) { throw 'Repair preview incorrectly planned installers.' }
+$rejected = $false
+try { & (Join-Path $PSScriptRoot '../scripts/Invoke-MasterHealthStock.ps1') -RepairConfiguration -InstallerManifest $manifest }
+catch { $rejected = $_.Exception.Message -like 'A reparacao*' }
+if (!$rejected) { throw 'Repair must reject installer manifests.' }
 
 'Hosts, partial catalog, atomic replacement, digest, path, Office XML and destination fixtures passed.'
 

@@ -3,6 +3,9 @@ param(
     [string]$InstallerManifest,
     [string]$TargetComputer,
     [string]$Wallpaper,
+    [string]$Logo,
+    [string]$ChromeExtensions,
+    [switch]$RepairConfiguration,
     [switch]$InstallMicroSip,
     [switch]$Apply
 )
@@ -41,11 +44,20 @@ function Set-RegistryValue($Path, $Name, $Type, $Value) {
     [void](New-ItemProperty -Path $Path -Name $Name -PropertyType $Type -Value $Value -Force)
 }
 
-function Set-ChromeStockPolicy {
-    $policy = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+function Get-StockChromeExtensions([string]$Path) {
+    if (!$Path) { return }
+    $seen = @{}
+    foreach ($entry in (Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+        if ($entry.id -cnotmatch '^[a-p]{32}$' -or $seen.ContainsKey($entry.id)) { throw 'ID de extensao do Chrome invalido ou repetido.' }
+        $seen[$entry.id] = $true
+        [string]$entry.id
+    }
+}
+
+function Get-StockChromeBookmarks {
     $clinica = 'https://app.clinicanasnuvens.com.br/'
     $wetalkie = 'https://admin.wetalkie.net/login.jsf'
-    $bookmarks = @(
+    @(
         @{ name = 'Suporte Master'; url = 'https://apps.clickpontonet.com.br/suportemaster/admin/admin_main.php' }
         @{ name = 'Ouvidoria'; url = 'https://apps.clickpontonet.com.br/ouvidoriamaster/admin/' }
         @{ name = ([string]::Concat('Ocorr', [char]0xEA, 'ncias')); url = 'https://apps.clickpontonet.com.br/ocorrenciasmaster/admin/' }
@@ -54,13 +66,70 @@ function Set-ChromeStockPolicy {
         @{ name = 'WhatsApp Web'; url = 'https://web.whatsapp.com/' }
         @{ name = 'Nexcore'; url = 'https://masterhealth.cloudnexcore.com.br/login' }
     )
+}
+
+function Set-ChromeStockPolicy([string]$policy = 'HKLM:\SOFTWARE\Policies\Google\Chrome', [string[]]$ExtensionIds = @()) {
+    $links = @(Get-StockChromeBookmarks)
+    $bookmarks = @(@{ toplevel_name = 'Master Health' }) + $links
     Set-RegistryValue $policy BookmarkBarEnabled DWord 1
     Set-RegistryValue $policy ManagedBookmarks String (ConvertTo-Json -InputObject $bookmarks -Compress)
     Set-RegistryValue $policy RestoreOnStartup DWord 4
     $startup = "$policy\RestoreOnStartupURLs"
     if (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup }
-    Set-RegistryValue $startup '1' String $clinica
-    Set-RegistryValue $startup '2' String $wetalkie
+    Set-RegistryValue $startup '1' String $links[3].url
+    Set-RegistryValue $startup '2' String $links[4].url
+    if ($ExtensionIds.Count) {
+        $extensions = "$policy\ExtensionInstallForcelist"
+        if (!(Test-Path -LiteralPath $extensions)) { [void](New-Item -Path $extensions -Force) }
+        $key = Get-Item -LiteralPath $extensions
+        try {
+            foreach ($id in $ExtensionIds) {
+                if ($id -cnotmatch '^[a-p]{32}$') { throw 'ID de extensao invalido.' }
+                $name = @($key.GetValueNames() | Where-Object { ([string]$key.GetValue($_) -split ';',2)[0] -eq $id }) | Select-Object -First 1
+                if (!$name) {
+                    $index = 1
+                    while ([string]$index -in $key.GetValueNames()) { $index++ }
+                    $name = [string]$index
+                }
+                Set-RegistryValue $extensions $name String "$id;https://clients2.google.com/service/update2/crx"
+            }
+        } finally { $key.Dispose() }
+    }
+}
+
+function Set-ChromeInitialPreferences($Folder, $ApplicationFolder) {
+    $links = @(Get-StockChromeBookmarks)
+    $bookmarks = Join-Path $Folder 'MasterHealth-Favoritos.html'
+    $html = @('<!DOCTYPE NETSCAPE-Bookmark-file-1>', '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">', '<TITLE>Master Health</TITLE>', '<H1>Master Health</H1>', '<DL><p>', '<DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Master Health</H3>', '<DL><p>')
+    foreach ($link in $links) { $html += '<DT><A HREF="' + [Net.WebUtility]::HtmlEncode($link.url) + '">' + [Net.WebUtility]::HtmlEncode($link.name) + '</A>' }
+    $html += @('</DL><p>', '</DL><p>')
+    [IO.File]::WriteAllLines($bookmarks, [string[]]$html, [Text.UTF8Encoding]::new($false))
+    if (!$ApplicationFolder) { return }
+    $path = Join-Path $ApplicationFolder 'initial_preferences'
+    $source = if (Test-Path -LiteralPath $path) { $path } else { Join-Path $ApplicationFolder 'master_preferences' }
+    $preferences = if (Test-Path -LiteralPath $source) { Get-Content -LiteralPath $source -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
+    foreach ($group in 'bookmark_bar', 'session', 'distribution') {
+        if (!$preferences.$group) { $preferences | Add-Member -NotePropertyName $group -NotePropertyValue ([pscustomobject]@{}) -Force }
+    }
+    $preferences.bookmark_bar | Add-Member -NotePropertyName show_on_all_tabs -NotePropertyValue $true -Force
+    $preferences.session | Add-Member -NotePropertyName restore_on_startup -NotePropertyValue 4 -Force
+    $preferences.session | Add-Member -NotePropertyName startup_urls -NotePropertyValue @($links[3].url, $links[4].url) -Force
+    $preferences.distribution | Add-Member -NotePropertyName import_bookmarks_from_file -NotePropertyValue $bookmarks -Force
+    $preferences.distribution | Add-Member -NotePropertyName import_bookmarks -NotePropertyValue $false -Force
+    $temporary = Join-Path $ApplicationFolder ([Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary, (ConvertTo-Json -InputObject $preferences -Depth 50), [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $path) }
+    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}
+
+function Get-ChromeApplicationFolder {
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (!$root) { continue }
+        $folder = Join-Path $root 'Google\Chrome\Application'
+        if (Test-Path -LiteralPath (Join-Path $folder 'chrome.exe')) { return $folder }
+    }
 }
 
 function Invoke-SystemTool($Name, [string[]]$Arguments) {
@@ -105,9 +174,29 @@ function Get-StockAccount($Name, $GroupSid) {
     return $account
 }
 
-function Set-MasterWallpaper($Account, $Folder, $Source) {
+function New-StockWallpaper($Folder, $Source, $Logo) {
     $path = Join-Path $Folder 'MasterHealth.bmp'
-    if ($Source) {
+    if ($Logo) {
+        Add-Type -AssemblyName System.Drawing
+        $image = [Drawing.Image]::FromFile($Logo)
+        $bitmap = [Drawing.Bitmap]::new(3840, 2160)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $temporary = Join-Path $Folder ([Guid]::NewGuid().ToString('N') + '.bmp')
+        try {
+            $graphics.Clear([Drawing.Color]::FromArgb(12, 55, 59))
+            $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $scale = [Math]::Min(1152.0 / $image.Width, 756.0 / $image.Height)
+            $width = [int][Math]::Round($image.Width * $scale)
+            $height = [int][Math]::Round($image.Height * $scale)
+            $graphics.DrawImage($image, [int]((3840-$width)/2), [int]((2160-$height)/2), $width, $height)
+            $bitmap.Save($temporary, [Drawing.Imaging.ImageFormat]::Bmp)
+            if ([IO.File]::Exists($path)) { [IO.File]::Replace($temporary, $path, [NullString]::Value) }
+            else { [IO.File]::Move($temporary, $path) }
+        } finally {
+            $graphics.Dispose(); $bitmap.Dispose(); $image.Dispose()
+            if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        }
+    } elseif ($Source) {
         Add-Type -AssemblyName System.Drawing
         $image = [Drawing.Image]::FromFile($Source)
         try {
@@ -124,6 +213,11 @@ function Set-MasterWallpaper($Account, $Folder, $Source) {
             $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Bmp)
         } finally { $graphics.Dispose(); $bitmap.Dispose() }
     }
+    return $path
+}
+
+function Set-MasterStockConfiguration($Account, $Folder, $Source, $Logo, [string[]]$ExtensionIds) {
+    $path = New-StockWallpaper $Folder $Source $Logo
     $sid = $Account.SID.Value
     $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
     if (!$profile) {
@@ -144,21 +238,28 @@ namespace MasterDeploy.Stock {
         if ($result -ne 0) { throw "Falha ao criar perfil Master (HRESULT $result)." }
         $hiveFile = Join-Path $profilePath.ToString() 'NTUSER.DAT'
     } else {
-        if ($profile.Loaded) { throw 'Encerre a sessao do usuario Master antes de aplicar o papel de parede.' }
         $hiveFile = Join-Path $profile.LocalPath 'NTUSER.DAT'
     }
     $mount = 'MasterDeployStock_' + [Guid]::NewGuid().ToString('N')
-    Invoke-SystemTool reg.exe @('load', "HKU\$mount", $hiveFile)
-    try {
+    $hive = "Registry::HKEY_USERS\$sid"
+    $loadedHere = !(Test-Path -LiteralPath $hive)
+    if ($loadedHere) {
+        Invoke-SystemTool reg.exe @('load', "HKU\$mount", $hiveFile)
         $hive = "Registry::HKEY_USERS\$mount"
+    }
+    try {
         $desktop = "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\System"
         Set-RegistryValue $desktop Wallpaper String $path
-        Set-RegistryValue $desktop WallpaperStyle String '2'
+        Set-RegistryValue $desktop WallpaperStyle String '3'
+        Set-RegistryValue "$hive\Control Panel\Colors" Background String '12 55 59'
         Set-RegistryValue "$hive\Software\Microsoft\Windows\CurrentVersion\Policies\ActiveDesktop" NoChangingWallPaper DWord 1
+        Set-ChromeStockPolicy "$hive\Software\Policies\Google\Chrome" $ExtensionIds
     } finally {
-        [GC]::Collect()
-        [GC]::WaitForPendingFinalizers()
-        Invoke-SystemTool reg.exe @('unload', "HKU\$mount")
+        if ($loadedHere) {
+            [GC]::Collect()
+            [GC]::WaitForPendingFinalizers()
+            Invoke-SystemTool reg.exe @('unload', "HKU\$mount")
+        }
     }
 }
 
@@ -206,6 +307,12 @@ function Install-StockProduct($Product) {
             $files += $handle
             if ((Get-FileHash -InputStream $handle -Algorithm SHA256).Hash -ne $file.Hash) { throw 'O pacote mudou desde a pre-verificacao.' }
         }
+        if ($Product.Id -eq 'Office') {
+            $signature = Get-AuthenticodeSignature -LiteralPath $Product.Path
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+                throw 'O instalador Office precisa ser o ODT oficial assinado pela Microsoft.'
+            }
+        }
         $executable = if ([IO.Path]::GetExtension($Product.Path) -eq '.msi') { "$env:SystemRoot\System32\msiexec.exe" } else { $Product.Path }
         $process = Start-Process -FilePath $executable -ArgumentList $Product.Arguments -WorkingDirectory (Split-Path -Parent $Product.Path) -PassThru -Wait
         if ($process.ExitCode -notin 0, 3010, 1641) { throw "Instalador retornou $($process.ExitCode)." }
@@ -216,7 +323,18 @@ function Install-StockProduct($Product) {
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 $products = 'Chrome', 'Nextcloud', 'Thunderbird', 'Office', 'WinRAR', 'MicroSIP', 'AnyDesk', 'TeamViewer', 'Flameshot', 'Audacity', 'LibreOffice', 'Firefox'
-$installers = @(Get-StockInstallPlan $InstallerManifest $products)
+if ($RepairConfiguration -and ($InstallMicroSip -or $InstallerManifest)) { throw 'A reparacao de configuracao nao executa instaladores.' }
+if ($RepairConfiguration) {
+    if (!$Logo -and !$Wallpaper -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'logo.png'))) { $Logo = Join-Path $PSScriptRoot 'logo.png' }
+    if (!$ChromeExtensions -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'chrome-extensions.json'))) { $ChromeExtensions = Join-Path $PSScriptRoot 'chrome-extensions.json' }
+}
+$installers = if ($RepairConfiguration) { @() } else { @(Get-StockInstallPlan $InstallerManifest $products) }
+$extensionIds = @(Get-StockChromeExtensions $ChromeExtensions)
+if ($Logo) {
+    $Logo = (Get-Item -LiteralPath $Logo).FullName
+    if ([IO.Path]::GetExtension($Logo) -ne '.png') { throw 'Forneca a logomarca oficial em PNG transparente.' }
+}
+if ($Logo -and $Wallpaper) { throw 'Forneca somente logomarca ou papel de parede pronto.' }
 if ($Wallpaper) {
     $Wallpaper = (Get-Item -LiteralPath $Wallpaper).FullName
     if ([IO.Path]::GetExtension($Wallpaper) -notin '.jpg', '.jpeg', '.bmp') { throw 'Use papel de parede JPG ou BMP.' }
@@ -228,10 +346,13 @@ $summary = [ordered]@{
     MissingPackages = @($products | Where-Object { $_ -notin $installers.Id })
     UserPackages = @($microSip.Id | Where-Object { $_ })
     Wallpaper = $Wallpaper
+    Logo = $Logo
+    ChromeExtensions = $extensionIds
+    RepairConfiguration = [bool]$RepairConfiguration
 }
 if (!$Apply) { [pscustomobject]$summary; return }
 if (!$TargetComputer -or $TargetComputer -ne $env:COMPUTERNAME) { throw 'Informe o nome exato do computador de destino com -TargetComputer.' }
-$action = if ($InstallMicroSip) { 'Instala o MicroSIP na conta Master' } else { 'Aplica Master Health Estoque ao Windows em execucao' }
+$action = if ($RepairConfiguration) { 'Reaplica somente as configuracoes Chrome e papel de parede Master' } elseif ($InstallMicroSip) { 'Instala o MicroSIP na conta Master' } else { 'Aplica Master Health Estoque ao Windows em execucao' }
 if (!$PSCmdlet.ShouldProcess($TargetComputer, $action)) { return }
 $ConfirmPreference = 'None'
 $current = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -259,6 +380,14 @@ if ($master -and $master.SID.Value -in (Get-LocalGroupMember -SID $adminSid).SID
 }
 $folder = Join-Path $env:ProgramFiles 'Master Health Estoque'
 [void](New-Item -Path $folder -ItemType Directory -Force)
+if ($RepairConfiguration) {
+    if (!$master) { throw 'A conta Master precisa existir para reparar o computador implantado.' }
+    Set-ChromeStockPolicy -ExtensionIds $extensionIds
+    Set-ChromeInitialPreferences $folder (Get-ChromeApplicationFolder)
+    Set-MasterStockConfiguration $master $folder $Wallpaper $Logo $extensionIds
+    [pscustomobject]$summary
+    return
+}
 $reportPath = Join-Path $folder 'install-results.json'
 $results = [ordered]@{}
 if (Test-Path -LiteralPath $reportPath) {
@@ -311,10 +440,11 @@ if ($newHosts -cne $oldHosts) {
         if ([IO.File]::Exists($tempHosts)) { [IO.File]::Delete($tempHosts) }
     }
 }
-Set-ChromeStockPolicy
+Set-ChromeStockPolicy -ExtensionIds $extensionIds
+Set-ChromeInitialPreferences $folder (Get-ChromeApplicationFolder)
 Set-ChromeDefaults $folder
 [void](Get-StockAccount 'Admin' $adminSid)
 $master = Get-StockAccount 'Master' 'S-1-5-32-545'
-Set-MasterWallpaper $master $folder $Wallpaper
+Set-MasterStockConfiguration $master $folder $Wallpaper $Logo $extensionIds
 $summary.Results = @($results.Values | Where-Object { $_.Product -in $installers.Id })
 [pscustomobject]$summary

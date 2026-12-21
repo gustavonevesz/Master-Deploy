@@ -85,7 +85,7 @@ internal static partial class LabGuest
             throw new IOException("O Windows virtual precisa estar generalizado, com o OOBE livre para o perfil Estoque.");
         using var zip = ZipFile.OpenRead(archive);
         if (zip.Entries.Any(entry => entry.Name.Length == 0 || entry.FullName != entry.Name ||
-            Path.GetExtension(entry.Name).ToLowerInvariant() is not (".ps1" or ".json" or ".xml" or ".msi" or ".exe" or ".jpg" or ".jpeg" or ".bmp")) ||
+            Path.GetExtension(entry.Name).ToLowerInvariant() is not (".ps1" or ".json" or ".xml" or ".msi" or ".exe" or ".jpg" or ".jpeg" or ".bmp" or ".png")) ||
             new DriveInfo(WindowsVolume).AvailableFreeSpace < zip.Entries.Sum(entry => entry.Length) + (4L << 30))
             throw new IOException("O pacote Estoque exige arquivos simples e espaço suficiente no Windows virtual.");
         Directory.CreateDirectory(destination);

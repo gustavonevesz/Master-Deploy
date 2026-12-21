@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MasterDeploy.Application;
@@ -17,8 +16,7 @@ internal sealed record DeploymentArtifacts(string Raw, string Map, SectorImageSe
 
 internal static class ImagePreparationClient
 {
-    private static readonly string RunRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy", "ImageRuns");
+    private static string RunRoot => HostEnvironment.ImageRoot;
     private static string StockPath => Path.Combine(AppContext.BaseDirectory, "Engine", "stock.zip");
 
     internal static string? StockPackageHash(bool stock)
@@ -37,6 +35,7 @@ internal static class ImagePreparationClient
     internal static async Task<DeploymentArtifacts> ResolveArtifactsAsync(DeploymentSource source, DiskGeometry geometry,
         IProgress<string> progress, CancellationToken token, Firmware firmware = Firmware.Legacy, string? stockSha256 = null)
     {
+        await HostEnvironment.ValidateImageVolumeAsync(token).ConfigureAwait(false);
         var cached = FindArtifacts(RunRoot, source, geometry, token, firmware, stockSha256);
         if (cached is { HasMap: true } found)
         {
@@ -183,6 +182,7 @@ internal static class ImagePreparationClient
     {
         var engine = Path.Combine(AppContext.BaseDirectory, "Engine");
         VerifyEngine(engine);
+        await HostEnvironment.ValidateImageVolumeAsync(token).ConfigureAwait(false);
         return await RunCoreAsync(source, geometry, validateClone, progress, token, engine, firmware, stockSha256).ConfigureAwait(false);
     }
 
@@ -196,7 +196,8 @@ internal static class ImagePreparationClient
         Directory.CreateDirectory(RunRoot);
         RequireLocalEntry(RunRoot);
         var root = Directory.CreateDirectory(Path.Combine(RunRoot, Guid.NewGuid().ToString("N"))).FullName;
-        return await RunWorkflowAsync(source, spec, validateClone, runner, qemu, root, HasWhpx(),
+        bool whpx = await HostEnvironment.SelectWhpxAsync(qemu, progress, token).ConfigureAwait(false);
+        return await RunWorkflowAsync(source, spec, validateClone, runner, qemu, root, whpx,
             ExecuteAsync, progress, token, RunRoot, copies =>
             {
                 if (copies == 0)
@@ -394,13 +395,10 @@ internal static class ImagePreparationClient
                 if (operation is null)
                     continue;
                 var recorded = golden is null ? (spec.StockSha256 is null ? operation.BasicImage : null) ?? operation.GoldenImage ?? operation.PreparedImage :
-                    operation.Adapted && string.Equals(operation.GoldenImage, golden.Directory, StringComparison.OrdinalIgnoreCase)
+                    operation.Adapted && SameCacheImage(operation.GoldenImage, golden.Directory)
                         ? operation.PreparedImage : null;
-                if (recorded is not { } folder || !string.Equals(operation.Directory, session, StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(Path.GetDirectoryName(Path.GetFullPath(folder)), session, StringComparison.OrdinalIgnoreCase) ||
-                    !Path.GetFileName(folder).StartsWith("run-", StringComparison.OrdinalIgnoreCase))
+                if (ResolveOwnedPreparation(session, operation.Directory, recorded) is not { } folder)
                     continue;
-                folder = Path.GetFullPath(folder);
                 ownedPreparation = true;
                 RequireLocalEntry(folder);
                 var reportFile = Path.Combine(folder, "relatorio.json");
@@ -454,6 +452,32 @@ internal static class ImagePreparationClient
         if (golden is null && verificationFailure is not null)
             throw new IOException($"A verificação da imagem anterior foi interrompida. {verificationFailure.Message}", verificationFailure);
         return null;
+    }
+
+    // A closed cache can be copied to another root without changing its sealed image or reports.
+    internal static string? ResolveOwnedPreparation(string session, string originalSession, string? recorded)
+    {
+        if (recorded is null || !Path.IsPathFullyQualified(recorded) || !Path.IsPathFullyQualified(originalSession))
+            return null;
+        string original = Path.TrimEndingDirectorySeparator(Path.GetFullPath(originalSession));
+        string folder = Path.GetFullPath(recorded);
+        string name = Path.GetFileName(folder);
+        if (!string.Equals(Path.GetDirectoryName(folder), original, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(original), Path.GetFileName(session), StringComparison.OrdinalIgnoreCase) ||
+            !name.StartsWith("run-", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return Path.Combine(session, name);
+    }
+
+    private static bool SameCacheImage(string? recorded, string current)
+    {
+        if (recorded is null || !Path.IsPathFullyQualified(recorded))
+            return false;
+        var original = Path.GetFullPath(recorded);
+        var parent = Path.GetDirectoryName(original);
+        var currentParent = Path.GetDirectoryName(current);
+        return parent is not null && currentParent is not null &&
+            string.Equals(ResolveOwnedPreparation(currentParent, parent, original), current, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void RequireLocalEntry(string path)
@@ -607,13 +631,6 @@ internal static class ImagePreparationClient
             throw new InvalidDataException("A instalação do motor virtual está incompleta ou contém arquivos extras.");
     }
 
-    private static bool HasWhpx()
-    {
-        try { return WHvGetCapability(0, out uint present, sizeof(uint), out _) == 0 && present != 0; }
-        catch (DllNotFoundException) { return false; }
-        catch (EntryPointNotFoundException) { return false; }
-    }
-
     private static void Clean(ImagePreparation run)
     {
         foreach (var directory in Directory.EnumerateDirectories(run.Directory, "run-*", SearchOption.TopDirectoryOnly))
@@ -638,6 +655,4 @@ internal static class ImagePreparationClient
         File.Move(temporary, path, overwrite: true);
     }
 
-    [DllImport("WinHvPlatform.dll")]
-    private static extern int WHvGetCapability(int code, out uint value, uint size, out uint written);
 }

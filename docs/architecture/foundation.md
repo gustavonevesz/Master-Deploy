@@ -11,6 +11,16 @@
 | Backup, restauração e migração | Cache, SQLite, configurações e relatórios persistem fora da pasta da versão instalada. Falta fluxo de exportação e restauração versionado que preserve selos, histórico, permissões e compatibilidade em outra estação. |
 | Motor genérico e perfis | O contrato de implantação e o executor são compartilhados. O perfil Estoque usa pacote à parte com hash próprio e provisionamento no destino. A distribuição pública exige delimitar perfis corporativos, licenciamento, dados, assinatura e documentação. |
 
+### Hospedeiro — candidata 0.1.21
+
+A auditoria encontrou caminhos de execução derivados de `AppContext.BaseDirectory`, Program Files, SystemDirectory e LocalAppData; os caminhos de discos/arquivos de laboratório não participam da publicação. A instalação já era autocontida (`win-x64`) e o auxiliar validava hashes/ACL. Permaneciam fixos o subdiretório de imagens por perfil e a escolha WHPX baseada somente na presença da API.
+
+`HostEnvironment` valida Windows x64 (build mínimo 19041), resolve o cache configurável em volume NTFS local protegido, informa build, núcleos lógicos e limite de memória do runtime, identifica a presença de WHPX e exige que o QEMU inicialize uma máquina pausada, sem mídia, pelo QMP. Se WHPX não estiver disponível ou falhar na sonda, tenta TCG. Falha dos dois encerra a preparação; uma falha posterior do guest continua sendo registrada pelo fluxo existente. A capacidade, geometria e identidade do destino permanecem independentes do hospedeiro. O volume da origem RAW e o mapa continuam protegidos por handles no executor elevado. As estimativas existentes de espaço para preparação e exportação são mantidas no volume efetivo, e o instalador verifica espaço antecipadamente.
+
+O instalador acompanha os binários e mantém versões lado a lado; o runtime, QEMU e firmware fazem parte da publicação. Para distribuição fora do laboratório, é necessário comprovar a origem de cada dependência nativa, disponibilizar o código-fonte correspondente e avisos conforme suas licenças, conferir os direitos de redistribuição dos pacotes Estoque e a licença do Windows de destino. A publicação candidata não constitui essa aprovação. Referências: [QEMU/GPL](https://www.qemu.org/docs/master/about/license.html), [QEMU WHPX](https://www.qemu.org/docs/master/system/whpx.html), [Windows e .NET](https://learn.microsoft.com/en-us/dotnet/articles/core/windows-prerequisites).
+
+A preparação para migração preserva nomes de sessões e imagens. A reutilização de um QCOW2 restaurado confere a localização relativa dentro da sessão, SHA-256 e relatório original; a linhagem da imagem adaptada continua vinculada ao hash da mestre. RAW/mapa/selos já eram reconhecidos pelo conteúdo. O catálogo SQLite conserva caminhos das ISOs, que devem ser reimportadas se mudarem de localização. Backup/restauração automatizados, migração do histórico privilegiado e instalador assinado permanecem entregas futuras. Consulte o manual do técnico.
+
 As referências a dispositivos e caminhos reais nos relatórios de bancada são evidências de ensaio. O aplicativo distribuído resolve seus caminhos e dispositivos em execução. A homologação atual prioriza a implantação física UEFI Estoque; as lacunas de portabilidade permanecem no roadmap.
 
 ## Divisão de responsabilidades aprovada em 21/12/2026

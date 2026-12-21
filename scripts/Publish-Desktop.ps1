@@ -1,4 +1,4 @@
-param([string]$Dotnet = 'dotnet', [Parameter(Mandatory)][string]$QemuDistribution,
+﻿param([string]$Dotnet = 'dotnet', [Parameter(Mandatory)][string]$QemuDistribution,
     [string]$StockCatalog, [string]$StockWallpaper, [string]$StockLogo)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -112,6 +112,7 @@ try {
             }
         } finally { $zip.Dispose() }
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-Desktop.ps1') -Destination $output
     $executables = @('MasterDeploy.Desktop.exe', 'Executor/MasterDeploy.Executor.exe')
     foreach ($file in $executables) {
         $exe = Get-Item -LiteralPath (Join-Path $output $file)

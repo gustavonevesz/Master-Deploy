@@ -383,7 +383,7 @@ public sealed class IntermediateImageTests
             File.WriteAllBytes(file, header);
             string hash = Convert.ToHexString(SHA256.HashData(header));
             File.WriteAllText(Path.Combine(owner.FullName, "operation.json"),
-                JsonSerializer.Serialize(new { Directory = owner.FullName, PreparedImage = master.FullName }));
+                JsonSerializer.Serialize(new { Directory = Path.Combine(cache.FullName, "previous-host", owner.Name), PreparedImage = Path.Combine(cache.FullName, "previous-host", owner.Name, master.Name) }));
             File.WriteAllText(Path.Combine(master.FullName, "relatorio.json"), JsonSerializer.Serialize(new
             {
                 Mode = mode, Success = true, LayoutVerified = true, VirtualBytes = sourceCapacity,

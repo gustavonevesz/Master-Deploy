@@ -1,5 +1,8 @@
-param([Parameter(Mandatory)][string]$Publication)
+﻿param([string]$Publication = $PSScriptRoot)
 $ErrorActionPreference = 'Stop'
+if (![Environment]::Is64BitOperatingSystem -or ![Environment]::Is64BitProcess -or [Environment]::OSVersion.Version.Build -lt 19041) {
+    throw 'Use Windows 10 (2004 ou posterior) ou Windows 11 x64 e PowerShell de 64 bits.'
+}
 $sourcePath = (Resolve-Path -LiteralPath $Publication).ProviderPath
 if ($sourcePath.StartsWith('\\',[StringComparison]::Ordinal)) { throw 'Selecione uma publicação em disco local.' }
 $manifestPath = Join-Path $sourcePath 'build-manifest.json'
@@ -52,6 +55,9 @@ $installer = {
     }
 
     $root = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Master Deploy'
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
+    $required = ($manifest.Components | Measure-Object -Property Bytes -Sum).Sum + 128MB
+    if ($drive.AvailableFreeSpace -lt $required) { throw 'Espaço insuficiente para instalar a publicação.' }
     $acl = New-ProtectedAcl
     if (!(Test-Path -LiteralPath $root)) { [IO.Directory]::CreateDirectory($root,$acl) | Out-Null }
     Require-ProtectedRoot $root $acl

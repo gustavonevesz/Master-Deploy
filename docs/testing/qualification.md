@@ -165,3 +165,17 @@ Use o pacote local `0.1.17-04d5f8782f0b-estoque-e85a3f410c1a` de `artifacts/rele
 3. Ejete pelo Windows e instale no computador de destino. Retire mídias de instalação e confirme boot UEFI, disco GPT, EFI/MSR/Windows/Recovery e conclusão do OOBE. Na sessão administrativa inicial, forneça as senhas individuais pedidas e observe o provisionamento disparado pelo próprio Windows. Confirme a conclusão em `%ProgramFiles%\Master Health Estoque\machine-complete.json`.
 4. Entre na conta Master. Confira o grupo de cada conta, o fundo e sua restrição somente para Master, Nexcore, favoritos e abas, associações do Chrome e instalação de cada aplicativo incluído no catálogo. Confira o MicroSIP no perfil Master. Para clientes de suporte incluídos, confirme que o fluxo não configurou acesso não supervisionado. Office, WinRAR, AnyDesk, TeamViewer e a arte final do papel de parede podem ser homologados posteriormente.
 5. Registre separadamente a duração clique–ejeção, boot–fim do OOBE e primeiro login–conclusão do Estoque, além do total até a validação de Master. A referência Legacy 0.1.16 não tem o mesmo perfil ou firmware. O ganho do motor pode ser avaliado pelas métricas de verificação, com as condições e os volumes de dados explicitados. A releitura integral avançada é uma medição separada.
+
+## Candidata 0.1.21 — independência do hospedeiro
+
+| Cenário | Evidência | Situação |
+| --- | --- | --- |
+| Windows x64 / Intel | Estação de desenvolvimento Windows 10 Pro build 19045, Intel i5-6500. QEMU 11.1.0 respondeu `qmp_capabilities` e encerrou com código 0 em WHPX e TCG, sem ISO nem disco conectado à VM. | Sonda real de execução, sem nova clonagem. |
+| WHPX indisponível/falha, TCG disponível/indisponível | Testes com sonda substituta exercitam seleção e interrupção. | Simulação aprovada. |
+| Cache em outro volume/caminho | Testes de diretório padrão, pasta com espaços, rejeição de UNC/relativo e referência de sessão restaurada; reutilização virtual simulada com caminho anterior. | Testes automatizados; movimentação de cache real entre estações pendente. |
+| Windows 11 x64 e AMD | APIs e emulação independentes de fabricante; compatibilidade de execução prevista conforme OS/driver. | Sem homologação física nesta etapa. |
+| Instalação em máquina sem SDK, dependências e licenças | Runtime `win-x64`, auxiliar, QEMU, firmware, manifesto e instalador na publicação. | Pacote candidato; instalação limpa e inventário de licenças/proveniência pendentes. |
+| Hardware de destino | Controles e motor 0.1.20 preservados; USB/SATA UASP e 512/512 têm evidências anteriores. BOT simulado, USB/NVMe condicionado à identidade nativa, 512e e 4Kn detectados e bloqueados. | Sem nova homologação física. |
+
+Não houve gravação física, nova aplicação DISM ou recriação de imagens nesta etapa.
+Regressão completa: 187 casos aprovados (179 existentes + 8 novos). Identificador do binário observado: QEMU v11.1.0-12130-ge470268ff4.

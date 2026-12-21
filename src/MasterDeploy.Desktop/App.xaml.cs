@@ -29,12 +29,14 @@ public partial class App : System.Windows.Application
         }
         try
         {
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MasterDeploy");
+            HostEnvironment.ValidateHost();
+            var directory = HostEnvironment.DataRoot;
             Directory.CreateDirectory(directory);
             instanceLock = new FileStream(Path.Combine(directory, "desktop.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
             var journal = new LocalJournal(Path.Combine(directory, "simulation.sqlite"));
             journal.MarkInterrupted();
+            await HostEnvironment.ValidateImageVolumeAsync(CancellationToken.None);
             ImagePreparationClient.RecoverInterrupted();
             var inventory = new SimulatedInventory([DashboardViewModel.InternalDisk]);
             var library = new IsoLibrary(Path.Combine(directory, "iso-library.sqlite"));

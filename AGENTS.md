@@ -26,6 +26,8 @@
 - Identidade visual Estoque aprovada: papel de parede verde premium com frase dourada “Nascidos para brilhar” e fotos de conta com logomarca branca em verde (Master) e preto (Admin). Preserve os arquivos de `assets/stock` na publicação e no reparo independente. O bloqueio de troca do fundo permanece restrito à conta Master.
 - Candidata 0.1.20: independência de hardware mediante inventário completo, transporte USB observado por ancestralidade PnP, diagnóstico de geometria e identidade nativa. A ausência de alias da ponte permite somente avançar à pré-verificação até comprovar a mídia pelo handle; mantenha o bloqueio de colisões e a proteção dos discos internos. Não habilite gravação de geometrias ou interfaces sem validação. Consulte a matriz em [Qualificação](docs/testing/qualification.md).
 
+- Candidata 0.1.21: resolva executáveis e dados por diretórios especiais do Windows e cache configurável por perfil, valide o volume antes de usar, preserve a identificação por handle da origem RAW e selecione WHPX somente após sondagem do QEMU, com TCG como alternativa. Distribua runtime e instalador juntos; licenças, proveniência e homologação por estação continuam critérios de publicação. Preserve selos e topologia do cache ao migrar; não dependa de SDK, Visual Studio, caminhos de laboratório ou nomes de usuários. Consulte o manual e a matriz de qualificação.
+
 ## Segurança
 
 - Nenhum adaptador pode apagar, formatar ou alterar discos internos. Rejeite identidade incompleta, evidência contraditória, condições incertas e autorizações vencidas.

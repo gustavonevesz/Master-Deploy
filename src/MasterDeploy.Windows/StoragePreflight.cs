@@ -1,4 +1,5 @@
 using MasterDeploy.Domain;
+using MasterDeploy.Application;
 
 namespace MasterDeploy.Windows;
 
@@ -22,7 +23,7 @@ public static class StoragePreflight
 
     internal static DiskSnapshot? FindTarget(DiskSnapshot target, StorageObservation data)
     {
-        var matches = data.Disks.Where(disk => StoragePolicy.SameDisk(target, disk)).ToArray();
+        var matches = data.Disks.Where(disk => StoragePolicy.SameInterfaceSnapshot(target, disk)).ToArray();
         return matches.Length == 1 && matches[0].Number == target.Number ? matches[0] : null;
     }
 
@@ -30,7 +31,7 @@ public static class StoragePreflight
     {
         var reasons = new List<string>();
         if (!string.Equals(disk.Bus?.Trim(), "USB", StringComparison.OrdinalIgnoreCase))
-            reasons.Add("Barramento diferente de USB.");
+            reasons.Add($"Barramento {disk.Bus}: dispositivo detectado, protegido da gravação física por não ser USB externo qualificado.");
         if (disk.IsBoot == true)
             reasons.Add("Disco marcado pelo Windows como disco de inicialização.");
         if (disk.IsSystem == true)
@@ -51,9 +52,19 @@ public static class StoragePreflight
                 DiskSafety.ReadOnly => "O dispositivo está marcado como somente leitura.",
                 DiskSafety.Incompatible => "Capacidade inválida ou configuração de cluster.",
                 DiskSafety.Unstable => "O estado operacional ou de saúde exige diagnóstico.",
-                _ => "A identificação é incompleta ou ambígua no inventário."
+                _ => "A identificação do Windows é incompleta ou ambígua; série/UniqueId da ponte não comprovam a mídia."
             };
             return new TargetAssessment(disk.Number, baseSafety, [reason]);
+        }
+
+        if (disk.LogicalSector is int logical && logical != 512 || disk.PhysicalSector is int physical && physical != 512)
+            return new TargetAssessment(disk.Number, DiskSafety.Incompatible,
+                [$"Geometria detectada {disk.LogicalSector?.ToString() ?? "?"}/{disk.PhysicalSector?.ToString() ?? "?"} bytes; o executor homologado exige 512/512."]);
+        try { _ = PhysicalPlan.PreviewLayout(disk.Size); }
+        catch (InvalidOperationException)
+        {
+            return new TargetAssessment(disk.Number, DiskSafety.Incompatible,
+                ["A capacidade detectada está fora dos limites do layout homologado."]);
         }
 
         if (data.CriticalDisks is not { WindowsDisk: int windowsDisk } critical ||
@@ -66,6 +77,6 @@ public static class StoragePreflight
         }
 
         return new TargetAssessment(disk.Number, DiskSafety.ReadOnlyInventory,
-            ["Identidade USB reconhecida para diagnóstico. A preparação física exige proteção e homologação adicionais."]);
+            ["Interface USB reconhecida. Confirme a identidade nativa da mídia e o alinhamento antes da gravação."]);
     }
 }

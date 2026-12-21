@@ -95,13 +95,14 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     public string Diagnostics { get; private set; } = "";
     public string PreflightStatus { get; private set; } = "Selecione o SSD e clique em Pré-verificar disco.";
     public IReadOnlyList<DeviceRow> Devices { get; private set; } = [];
-    public IReadOnlyList<DeviceRow> UsbDevices { get; private set; } = [];
     public string DeviceStatus => SelectedDevice is { } row
-        ? row.Classification
-        : UsbDevices.Count == 0 ? "Conecte um SSD externo por USB." : "Selecione o dispositivo que deseja testar.";
+        ? $"{row.Classification} · {string.Join(" ", row.Reasons)}"
+        : Devices.Count == 0 ? "Nenhum disco acessível foi detectado." : "Selecione o dispositivo. Apenas um SSD externo elegível pode ser preparado.";
     public DeviceRow? SelectedDevice { get => field; set { field = value; Changed(); Changed(nameof(DeviceStatus)); Changed(nameof(SelectedDetails)); } }
     public string SelectedDetails => SelectedDevice is { Disk: var disk }
-        ? $"Disco {disk.Number}  ·  Fabricante: {disk.Manufacturer ?? "indisponível"}  ·  Série: {disk.Serial ?? "indisponível"}  ·  " +
+        ? $"Disco {disk.Number}  ·  Barramento: {disk.Bus}  ·  Transporte: {disk.Transport ?? "não confirmado"}  ·  " +
+          $"Setores lógico/físico: {disk.LogicalSector?.ToString() ?? "?"}/{disk.PhysicalSector?.ToString() ?? "?"} bytes  ·  " +
+          $"Fabricante: {disk.Manufacturer ?? "indisponível"}  ·  Série informada pelo Windows (pode ser da ponte): {disk.Serial ?? "indisponível"}  ·  " +
           $"Estado: {disk.Status ?? "indisponível"}  ·  Saúde: {disk.Health ?? "indisponível"}  ·  Escrita bloqueada: {YesNo(disk.IsReadOnly)}"
         : "Selecione um disco para ver detalhes e partições.";
     public string SimulationStatus { get; private set; } = "";
@@ -150,12 +151,14 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             var result = await readStorage(lifetime.Token);
             lastReadAt = DateTimeOffset.Now;
             var selected = SelectedDevice?.Disk;
-            Devices = result.Disks.Select(disk => new DeviceRow(disk, StoragePreflight.Assess(disk, result).Safety)).ToArray();
-            UsbDevices = Devices.Where(row => string.Equals(row.Disk.Bus?.Trim(), "USB", StringComparison.OrdinalIgnoreCase)).ToArray();
-            var eligible = UsbDevices.Where(row => row.Safety == DiskSafety.ReadOnlyInventory).Take(2).ToArray();
+            Devices = result.Disks.Select(disk =>
+            {
+                var assessment = StoragePreflight.Assess(disk, result);
+                return new DeviceRow(disk, assessment.Safety, assessment.Reasons);
+            }).ToArray();
+            var eligible = Devices.Where(row => row.Safety == DiskSafety.ReadOnlyInventory).Take(2).ToArray();
             Changed(nameof(Devices));
-            Changed(nameof(UsbDevices));
-            SelectedDevice = UsbDevices.FirstOrDefault(row => selected is not null && StoragePolicy.SameDisk(row.Disk, selected))
+            SelectedDevice = Devices.FirstOrDefault(row => selected is not null && StoragePolicy.SameInterfaceSnapshot(row.Disk, selected))
                 ?? (selected is null && eligible.Length == 1 ? eligible[0] : null);
             observation = result;
             storageSession.Observe(result, lastReadAt.Value);
@@ -176,10 +179,8 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
             storageSession.ObserveFailure(lastReadAt.Value, target, error.Message);
             ShowPreflight();
             Devices = [];
-            UsbDevices = [];
             SelectedDevice = null;
             Changed(nameof(Devices));
-            Changed(nameof(UsbDevices));
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally
@@ -298,7 +299,7 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
                 Result = physicalCheck,
                 MatchesCurrentSelection = IsPhysicalProfile && physicalRevision == storageSession.NotificationRevision &&
                     physicalCheck.Preflight is { Target: var checkedTarget } && selectedDisk is not null &&
-                    StoragePolicy.SameDisk(checkedTarget, selectedDisk) && checkedTarget.Number == selectedDisk.Number &&
+                    StoragePolicy.SameInterfaceSnapshot(checkedTarget, selectedDisk) && checkedTarget.Number == selectedDisk.Number &&
                     checkedTarget.Partitions.SequenceEqual(selectedDisk.Partitions) &&
                     string.Equals(inspectedSource?.Path, iso?.Entry.Path, StringComparison.OrdinalIgnoreCase)
             }
@@ -663,10 +664,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
     };
 }
 
-public sealed record DeviceRow(DiskSnapshot Disk, DiskSafety Safety)
+public sealed record DeviceRow(DiskSnapshot Disk, DiskSafety Safety, IReadOnlyList<string> Reasons)
 {
     public string Classification => DashboardViewModel.Describe(Safety);
-    public string Label => $"Disco {Disk.Number} · {Disk.Model} · {Disk.Capacity}";
+    public string Label => $"Disco {Disk.Number} · {Disk.Model} · {Disk.Capacity} · {Disk.Bus}{(Disk.Transport is { } transport ? $"/{transport}" : "")} · {Classification}";
 }
 
 public sealed record HistoryRow(OperationEvent Event)

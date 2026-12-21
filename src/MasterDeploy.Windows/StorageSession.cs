@@ -92,8 +92,8 @@ public sealed class StorageSession
         foreach (var disk in candidates)
         {
             if (!string.Equals(disk.Bus?.Trim(), "USB", StringComparison.OrdinalIgnoreCase) ||
-                candidates.Count(item => StoragePolicy.SameDisk(disk, item)) != 1 ||
-                others.Any(item => item.Number == disk.Number && StoragePolicy.SameDisk(disk, item)))
+                candidates.Count(item => StoragePolicy.SameInterfaceSnapshot(disk, item)) != 1 ||
+                others.Any(item => item.Number == disk.Number && StoragePolicy.SameInterfaceSnapshot(disk, item)))
                 continue;
 
             Add(new(at, "Inventario", kind, disk.Number, disk.Model));

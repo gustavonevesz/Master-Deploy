@@ -18,6 +18,59 @@ public sealed class StoragePreflightTests
         Assert.Equal(DiskSafety.ReadOnlyInventory, StoragePreflight.Recheck(External, data).Safety);
     }
 
+    [Theory]
+    [InlineData("SATA")]
+    [InlineData("NVMe")]
+    [InlineData("RAID")]
+    public void InternalStorageRemainsProtectedEvenWithoutBootFlags(string bus)
+    {
+        var disk = External with { Bus = bus, LogicalSector = 512, PhysicalSector = 512 };
+        Assert.Equal(DiskSafety.Protected, StoragePreflight.Assess(disk, Observation(new(4, [], []), Windows, disk)).Safety);
+    }
+
+    [Theory]
+    [InlineData("BOT", 512, 512, DiskSafety.ReadOnlyInventory)]
+    [InlineData("UASP", 512, 512, DiskSafety.ReadOnlyInventory)]
+    [InlineData("UASP", 512, 4096, DiskSafety.Incompatible)]
+    [InlineData("BOT", 4096, 4096, DiskSafety.Incompatible)]
+    public void PhysicalGeometryIsReportedIndependentlyOfUsbTransport(string transport, int logical, int physical, DiskSafety expected)
+    {
+        var disk = External with { Transport = transport, LogicalSector = logical, PhysicalSector = physical };
+        var assessment = StoragePreflight.Assess(disk, Observation(new(4, [], []), Windows, disk));
+        Assert.Equal(expected, assessment.Safety);
+        if (expected == DiskSafety.Incompatible)
+            Assert.Contains($"{logical}/{physical}", Assert.Single(assessment.Reasons));
+    }
+
+    [Theory]
+    [InlineData(16L << 30)]
+    [InlineData(3L << 40)]
+    public void DetectedCapacityOutsideTheCurrentLayoutIsExplicitlyIncompatible(long bytes)
+    {
+        var disk = External with { Size = bytes, LogicalSector = 512, PhysicalSector = 512 };
+        var assessment = StoragePreflight.Assess(disk, Observation(new(4, [], []), Windows, disk));
+        Assert.Equal(DiskSafety.Incompatible, assessment.Safety);
+        Assert.Contains("capacidade", Assert.Single(assessment.Reasons));
+    }
+
+    [Fact]
+    public void MissingBridgeAliasesPermitOnlyAnUnambiguousInterfaceForNativePreflight()
+    {
+        var disk = External with { UniqueId = null, Serial = "00000000", LogicalSector = 512, PhysicalSector = 512 };
+        var inventory = Observation(new(4, [], []), Windows, disk);
+        Assert.Equal(DiskSafety.ReadOnlyInventory, StoragePreflight.Recheck(disk, inventory).Safety);
+        Assert.False(StoragePolicy.SameDisk(disk, disk));
+        Assert.True(StoragePolicy.SameInterfaceSnapshot(disk, disk));
+        Assert.False(StoragePolicy.SameInterfaceSnapshot(disk, disk with { Serial = "different" }));
+        Assert.False(StoragePolicy.SameInterfaceSnapshot(disk, disk with { PhysicalSector = 4096 }));
+        var duplicate = disk with { Number = 5 };
+        Assert.Equal(DiskSafety.Unidentified, StoragePreflight.Assess(disk, Observation(new(4, [], []), Windows, disk, duplicate)).Safety);
+        var collision = disk with { Serial = Windows.Serial };
+        Assert.Equal(DiskSafety.Unidentified, StoragePreflight.Assess(collision, Observation(new(4, [], []), Windows, collision)).Safety);
+        var protectedUsb = disk with { IsBoot = true };
+        Assert.Equal(DiskSafety.Protected, StoragePreflight.Assess(protectedUsb, Observation(new(4, [], []), Windows, protectedUsb)).Safety);
+    }
+
     [Fact]
     public void TargetProtectionAcceptsConsistentEvidenceWithWindowsOnAnotherDisk()
     {

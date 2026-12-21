@@ -104,6 +104,27 @@ public sealed class NativeMediaIdentityTests
         Assert.Null(NativeMediaIdentity.Parse(data, true));
     }
 
+    [Fact]
+    public void DirectAtaResponseUsesTheSameMediaIdentityAndRejectsMalformedDescriptors()
+    {
+        var data = Ata("DYNAMIC-DEVICE-01", "GENERIC MODEL");
+        var response = new byte[560];
+        BinaryPrimitives.WriteUInt16LittleEndian(response, 48);
+        BinaryPrimitives.WriteUInt32LittleEndian(response.AsSpan(8), 512);
+        BinaryPrimitives.WriteUInt64LittleEndian(response.AsSpan(24), 48);
+        response[46] = 0x50;
+        data.CopyTo(response, 48);
+        var parsed = NativeMediaIdentity.ParseAtaPassThrough(response, response.Length);
+        Assert.NotNull(parsed);
+        Assert.Equal(NativeMediaIdentity.Parse(data, false), NativeMediaIdentity.Parse(parsed, false));
+        Assert.Null(NativeMediaIdentity.ParseAtaPassThrough(response, response.Length - 1));
+        response[46] = 0x51;
+        Assert.Null(NativeMediaIdentity.ParseAtaPassThrough(response, response.Length));
+        response[46] = 0x50;
+        BinaryPrimitives.WriteUInt64LittleEndian(response.AsSpan(24), 32);
+        Assert.Null(NativeMediaIdentity.ParseAtaPassThrough(response, response.Length));
+    }
+
     private static byte[] Ata(string serial, string model)
     {
         var data = new byte[512];

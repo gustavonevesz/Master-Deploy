@@ -72,7 +72,7 @@ internal static class Program
                         geometry.Validate(plan.BootFirmware);
                         using var device = PhysicalSectorWriter.Bind(plan, geometry);
                         result = new(preflight, "IdentidadeNativaConfirmada",
-                            $"{device.Identity.Source} · série final {device.Identity.SerialSuffix}. A gravação exige uma nova sessão e autorização explícita.");
+                            $"{device.Identity.Source} ({device.NativeIdentityMethod}) · série final {device.Identity.SerialSuffix}. A gravação exige uma nova sessão e autorização explícita.");
                     }
                     catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or InvalidDataException)
                     {

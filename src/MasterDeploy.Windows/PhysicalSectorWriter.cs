@@ -172,6 +172,7 @@ internal static class PhysicalSectorWriter
         private int consumed;
 
         internal PhysicalMediaIdentity Identity { get; }
+        internal string NativeIdentityMethod => route.ToString();
         internal CancellationToken Disconnected => continuity.Token;
         internal string? ConnectionLossReason => continuity.LossReason;
 

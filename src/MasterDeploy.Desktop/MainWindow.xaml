@@ -107,13 +107,13 @@
 
         <Border Padding="14" CornerRadius="8" Background="{DynamicResource LayerFillColorDefaultBrush}">
           <StackPanel>
-            <Label Content="SSD externo" Target="{Binding ElementName=DevicePicker}" Padding="0,0,0,6" FontWeight="SemiBold" />
+            <Label Content="Dispositivo de armazenamento" Target="{Binding ElementName=DevicePicker}" Padding="0,0,0,6" FontWeight="SemiBold" />
             <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
               </Grid.ColumnDefinitions>
-              <ComboBox x:Name="DevicePicker" ItemsSource="{Binding UsbDevices}" SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+              <ComboBox x:Name="DevicePicker" ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
                         DisplayMemberPath="Label" IsEnabled="{Binding CanConfigure}" />
               <Button x:Name="RefreshInventoryButton" Grid.Column="1" Content="Atualizar" Command="{Binding Refresh}" />
             </Grid>

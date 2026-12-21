@@ -34,7 +34,7 @@ internal sealed class PhysicalWritePermit : IDisposable
             throw new InvalidOperationException("A autorização de gravação já foi consumida.");
         plan.Validate(approved.Id, now);
         if (plan.RequestedAt != approved.RequestedAt || plan.Source != approved.Source || plan.BootFirmware != approved.BootFirmware ||
-            plan.Target.Number != approved.Target.Number || !StoragePolicy.SameDisk(plan.Target, approved.Target) ||
+            plan.Target.Number != approved.Target.Number || !StoragePolicy.SameInterfaceSnapshot(plan.Target, approved.Target) ||
             !partitions.SequenceEqual(plan.Target.Partitions) || geometry != observed || seal != image ||
             observed.Bytes != plan.Target.Size || sparseManifestSha256 != observedManifestSha256)
             throw new InvalidDataException("O destino ou a imagem diverge da autorização.");

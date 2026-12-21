@@ -7,16 +7,16 @@ namespace MasterDeploy.Windows;
 
 public sealed record PhysicalMediaIdentity(string Source, string Key, string SerialSuffix);
 
-internal enum IdentityRoute { Sat16, Sat12, AtaProperty, NvmeProperty }
+internal enum IdentityRoute { Sat16, Sat12, AtaProperty, AtaPassThrough, NvmeProperty }
 
 internal static class NativeMediaIdentity
 {
     internal static (IdentityRoute Route, PhysicalMediaIdentity Identity) Identify(SafeFileHandle disk)
     {
-        foreach (var route in new[] { IdentityRoute.Sat16, IdentityRoute.Sat12, IdentityRoute.AtaProperty, IdentityRoute.NvmeProperty })
+        foreach (var route in new[] { IdentityRoute.Sat16, IdentityRoute.Sat12, IdentityRoute.AtaProperty, IdentityRoute.AtaPassThrough, IdentityRoute.NvmeProperty })
             if (Read(disk, route) is { } identity)
                 return (route, identity);
-        throw new IOException("SSD reconhecido, mas o adaptador não forneceu uma identidade nativa da mídia. Gravação indisponível.");
+        throw new IOException("SSD reconhecido, mas nenhuma consulta ATA/SAT ou NVMe forneceu identidade nativa suficiente da mídia. Gravação indisponível neste adaptador.");
     }
 
     internal static PhysicalMediaIdentity? Read(SafeFileHandle disk, IdentityRoute route)
@@ -26,6 +26,7 @@ internal static class NativeMediaIdentity
             IdentityRoute.Sat16 => IdentifySat(disk, true),
             IdentityRoute.Sat12 => IdentifySat(disk, false),
             IdentityRoute.AtaProperty => IdentifyProtocol(disk, false),
+            IdentityRoute.AtaPassThrough => IdentifyAtaDirect(disk),
             IdentityRoute.NvmeProperty => IdentifyProtocol(disk, true),
             _ => throw new ArgumentOutOfRangeException(nameof(route))
         };
@@ -139,6 +140,32 @@ internal static class NativeMediaIdentity
         uint offset = U32(result, 24);
         return offset >= protocolHeader && offset <= used - header - length && U32(result, 28) >= length
             ? result.AsSpan(header + (int)offset, length).ToArray() : null;
+    }
+
+    private static byte[]? IdentifyAtaDirect(SafeFileHandle disk)
+    {
+        if (!Environment.Is64BitProcess)
+            return null;
+        const int header = 48, bytes = 512;
+        var request = new byte[header + bytes];
+        request[0] = header;
+        request[2] = 2; // ATA_FLAGS_DATA_IN
+        Put(request, 8, bytes);
+        Put(request, 12, 4);
+        Put(request, 24, header);
+        request[46] = 0xec; // IDENTIFY DEVICE only
+        return Query(disk, 0x0004d02c, request, out var response, out int used)
+            ? ParseAtaPassThrough(response, used) : null;
+    }
+
+    internal static byte[]? ParseAtaPassThrough(ReadOnlySpan<byte> response, int used)
+    {
+        const int header = 48, bytes = 512;
+        if (used < header + bytes || used > response.Length ||
+            BinaryPrimitives.ReadUInt16LittleEndian(response) != header || U32(response, 8) != bytes ||
+            BinaryPrimitives.ReadUInt64LittleEndian(response[24..]) != header || (response[46] & 0xa1) != 0)
+            return null;
+        return response.Slice(header, bytes).ToArray();
     }
 
     private static bool Query(SafeFileHandle disk, uint code, byte[] input, out byte[] result, out int used)

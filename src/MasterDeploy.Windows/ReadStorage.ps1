@@ -9,6 +9,22 @@ $diskDrives = @(Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction Silently
 $pnp = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "Service='UASPStor' OR Service='USBSTOR' OR PNPClass='DiskDrive'" -ErrorAction SilentlyContinue -ErrorVariable pnpErrors)
 $pageFiles = @(Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction SilentlyContinue -ErrorVariable pagingErrors)
 
+function Get-UsbStorageTransport([string]$instance) {
+    # Walk only the enumerated disk's PnP ancestry. Never infer transport from another adapter.
+    $visited = @{}
+    try {
+        for ($depth = 0; $depth -lt 6 -and $instance -and !$visited.ContainsKey($instance); $depth++) {
+            $visited[$instance] = $true
+            $properties = @(Get-PnpDeviceProperty -InstanceId $instance -KeyName 'DEVPKEY_Device_Service','DEVPKEY_Device_Parent' -ErrorAction Stop)
+            $service = ($properties | Where-Object KeyName -eq 'DEVPKEY_Device_Service').Data
+            if ($service -eq 'UASPStor') { return 'UASP' }
+            if ($service -eq 'USBSTOR') { return 'BOT' }
+            $instance = ($properties | Where-Object KeyName -eq 'DEVPKEY_Device_Parent').Data
+        }
+    } catch { }
+    return $null
+}
+
 function Find-DriveDisk([string] $path) {
     if ($path -notmatch '^[A-Z]:\\') { return $null }
     $letter = $path.Substring(0, 1)
@@ -44,6 +60,7 @@ $record = [ordered]@{
             DevicePath = $disk.Path
             LogicalSector = $disk.LogicalSectorSize
             PhysicalSector = $disk.PhysicalSectorSize
+            Transport = if ($disk.BusType -eq 'USB' -and $drive.Count -eq 1) { Get-UsbStorageTransport $drive[0].PNPDeviceID } else { $null }
             IsBoot = $disk.IsBoot
             IsSystem = $disk.IsSystem
             IsClustered = $disk.IsClustered

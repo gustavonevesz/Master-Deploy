@@ -138,6 +138,24 @@ Ainda em 18/12/2026, o operador autorizou explicitamente a gravação exclusiva 
 
 O diário registra flush concluído às 18:27:27 e releitura concluída às 18:29:15, sem falha. O auxiliar encerrou, e a interface informou que o SSD pode ser ejetado. O Kingston interno continuou marcado como boot e sistema. A releitura integral independente não foi repetida. Em relação ao ensaio 0.1.16 Legacy básico, o tempo do clique até liberação caiu de 33 min 41 s para 27 min 59 s e a verificação após flush de 9 min 18 s para 1 min 48 s. Os perfis e o conteúdo anterior no destino diferem. A aprovação da inicialização física UEFI, do OOBE e do provisionamento automático Estoque permanece condicionada ao resultado no computador de destino.
 
+### Independência de hardware · 0.1.20
+
+Auditoria: Get-Disk já enumerava todos os barramentos e a geometria reportada; o seletor ocultava os discos não USB. O auxiliar já usava SAT16/SAT12, propriedades ATA/NVMe, handle persistente e autorização por identidade nativa. A matriz virtual de capacidades Legacy e expansão UEFI de base compacta foi preservada. Ausência de série/UniqueId da ponte anteriormente impedia avançar à pré-verificação mesmo quando existia uma interface inequívoca.
+
+| Transporte ou geometria | Implementação e evidência |
+| --- | --- |
+| SATA/NVMe diretos, RAID | Detecção e diagnóstico, proteção física mantida. Nesta estação, Kingston interno RAID com boot, sistema e paginação confirmados em leitura. |
+| USB/SATA UASP | SAT e fluxo já homologados em KingFast de 120 GB, Legacy e UEFI Estoque. A consulta 0.1.20 confirmou UASP por ancestralidade do KingFast conectado, setores 512/512, sem escrita. Outras provas de identidade de KingFast, Kingston e WALRAM estão em [0.1.15](physical-0.1.15.md). |
+| USB/SATA BOT | Detecção pelo serviço USBSTOR; os mesmos comandos ATA/SAT são tentados se suportados. Cobertura sintética da política e apresentação, homologação física BOT pendente. |
+| ATA direto via pass-through | Nova consulta `IDENTIFY DEVICE` somente data-in, parser e descritores inválidos testados. Compatibilidade do adaptador real ainda precisa ser observada. |
+| USB/NVMe | Inventário USB genérico e consulta de controlador NVMe quando exposta pelo driver; controlador com mais de um namespace ou identidade insuficiente é recusado. Parser sintético, sem homologação física USB/NVMe. |
+| 512e e 4Kn | Identificação explícita pela geometria; gravação bloqueada. O motor segue qualificado para 512/512 e alinhamento zero. |
+| Ponte com série/UniqueId ausentes ou zerados | Pré-verificação de interface única e comparação de evidências; autorização só após identidade nativa, proteção dos caminhos e demais controles existentes. Colisões válidas simultâneas continuam bloqueadas. Validação sintética; escrita física nesta nova condição pendente. |
+
+Nenhum SSD físico foi gravado na 0.1.20. O próximo ensaio de bancada poderá testar BOT e USB/NVMe apenas em leitura, com troca de mídias de mesma capacidade, comparação de identidade nativa, geometria e resultado de recusa. A aceitação de novos adaptadores exige evidência da mídia e autorização própria; não depende de cadastro de VID/PID ou de fabricante.
+
+Validação da candidata: 74 testes direcionados iniciais de identidade, proteção, executor e interface aprovados; regressão de 177 testes aprovada após a integração; dois testes adicionais de capacidades fora dos limites aprovados isoladamente. O fixture PowerShell de ancestralidade PnP distinguiu BOT e UASP em dispositivos simultâneos e recusou uma cadeia cíclica ou desconhecida. Nenhum teste repetiu a implantação virtual do Windows.
+
 Em 21/12/2026, o operador confirmou a inicialização física do Windows 10 Pro x64 em UEFI/GPT no outro computador, reconhecimento de hardware, criação de Admin e Master, instalação automática dos aplicativos previstos exceto Office, fundo verde naval e hosts CloudNexcore correto. O aceite das funções de clonagem, boot e provisionamento básico está registrado. Favoritos, barra, abas, extensões do Chrome e logomarca precisam de correção e nova confirmação no contexto Master. A indisponibilidade do CloudNexcore ocorreu também nas demais estações, sem evidência de falha na entrada hosts. O tempo de provisionamento físico não foi medido pelo operador.
 
 Use o pacote local `0.1.17-04d5f8782f0b-estoque-e85a3f410c1a` de `artifacts/releases`. Após a autorização de instalação, publique-o pelo instalador protegido existente e inicie o executável da pasta de versão 0.1.17. Preserve o atalho operacional da 0.1.16 até o aceite físico.

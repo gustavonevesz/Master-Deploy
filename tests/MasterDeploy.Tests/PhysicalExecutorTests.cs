@@ -70,6 +70,21 @@ public sealed class PhysicalExecutorTests
     }
 
     [Fact]
+    public void BridgeWithoutSerialStillRequiresTheNativeBoundSession()
+    {
+        var target = Disk with { Serial = null, UniqueId = "0000" };
+        var plan = new PhysicalPlan(Guid.NewGuid(), target, Source, Now);
+        int checks = 0;
+        using var permit = new PhysicalWritePermit(plan, Geometry, Seal, () => checks++);
+        permit.Consume(plan, Geometry, Seal, Now);
+        Assert.Equal(1, checks);
+        using var changed = new PhysicalWritePermit(plan, Geometry, Seal, () => throw new InvalidOperationException("Unexpected native check"));
+        Assert.Throws<InvalidDataException>(() => changed.Consume(plan with { Target = target with { DevicePath = "different-interface" } }, Geometry, Seal, Now));
+        using var protectedPermit = new PhysicalWritePermit(plan, Geometry, Seal, () => throw new InvalidOperationException("Unexpected native check"));
+        Assert.Throws<InvalidDataException>(() => protectedPermit.Consume(plan with { Target = target with { IsSystem = true } }, Geometry, Seal, Now));
+    }
+
+    [Fact]
     public void JournalRecordsPartialWriteAndDoesNotReadBackAfterFailure()
     {
         var dir = Directory.CreateTempSubdirectory();

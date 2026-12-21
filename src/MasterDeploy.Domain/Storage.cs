@@ -6,7 +6,7 @@ public sealed record DiskSnapshot(
     int Number, string Model, long Size, string Bus, string? UniqueId, string? Serial, string? DevicePath,
     bool? IsBoot, bool? IsSystem, bool? IsOffline, bool? IsReadOnly, bool? IsClustered,
     string? Health, string? Status, string? Style, IReadOnlyList<PartitionSnapshot> Partitions,
-    string? Manufacturer = null, int? LogicalSector = null, int? PhysicalSector = null)
+    string? Manufacturer = null, int? LogicalSector = null, int? PhysicalSector = null, string? Transport = null)
 {
     public string Capacity => $"{Size / 1_000_000_000d:N1} GB / {Size / (double)(1L << 30):N1} GiB";
 }
@@ -32,7 +32,7 @@ public static class StoragePolicy
             return DiskSafety.ReadOnly;
         if (disk.IsBoot is null || disk.IsSystem is null || disk.IsClustered is null ||
             disk.IsOffline is null || disk.IsReadOnly is null ||
-            Missing(disk.UniqueId) || Missing(disk.Serial) || Missing(disk.DevicePath) ||
+            (simulation && (Missing(disk.UniqueId) || Missing(disk.Serial))) || Missing(disk.DevicePath) ||
             snapshot.Disks.Count(other => other.Number == disk.Number || SharesIdentifier(disk, other)) != 1)
             return DiskSafety.Unidentified;
         if (!Equal(disk.Health, "Healthy") || !Equal(disk.Status, "Online"))
@@ -45,6 +45,14 @@ public static class StoragePolicy
         Equal(left.UniqueId, right.UniqueId) && Equal(left.Serial, right.Serial) &&
         Equal(left.DevicePath, right.DevicePath) && Equal(left.Bus, right.Bus) &&
         Equal(left.Model, right.Model) && left.Size == right.Size;
+
+    // The Windows interface is a locator, not the identity of the physical medium.
+    // Physical authorization additionally binds native identity on the persistent handle.
+    public static bool SameInterfaceSnapshot(DiskSnapshot left, DiskSnapshot right) =>
+        !Missing(left.DevicePath) && !Missing(right.DevicePath) &&
+        Equal(left.DevicePath, right.DevicePath) && Equal(left.UniqueId, right.UniqueId) &&
+        Equal(left.Serial, right.Serial) && Equal(left.Bus, right.Bus) && Equal(left.Model, right.Model) &&
+        left.Size == right.Size && left.LogicalSector == right.LogicalSector && left.PhysicalSector == right.PhysicalSector;
 
     public static bool SharesIdentifier(DiskSnapshot left, DiskSnapshot right) =>
         Matches(left.UniqueId, right.UniqueId) || Matches(left.Serial, right.Serial) ||

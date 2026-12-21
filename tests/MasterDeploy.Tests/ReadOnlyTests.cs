@@ -81,6 +81,12 @@ public sealed class ReadOnlyTests
 
             await dashboard.RefreshAsync();
             Assert.Equal(ssd, dashboard.SelectedDevice?.Disk);
+            Assert.Equal(2, dashboard.Devices.Count);
+            dashboard.SelectedDevice = dashboard.Devices.Single(row => row.Disk == system);
+            Assert.Equal(DiskSafety.Protected, dashboard.SelectedDevice.Safety);
+            Assert.False(dashboard.CreatePhysical.CanExecute(null));
+            Assert.Contains("Protegido", dashboard.DeviceStatus);
+            dashboard.SelectedDevice = dashboard.Devices.Single(row => row.Disk == ssd);
             dashboard.Firmware = "Legacy";
             Assert.False(dashboard.Run.CanExecute(null));
             dashboard.Firmware = "UEFI";

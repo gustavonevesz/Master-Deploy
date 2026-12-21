@@ -65,8 +65,6 @@ try {
         }
         $logo = Join-Path $PSScriptRoot 'logo.png'
         if (Test-Path -LiteralPath $logo) { $options.Logo = $logo }
-        $extensions = Join-Path $PSScriptRoot 'chrome-extensions.json'
-        if (Test-Path -LiteralPath $extensions) { $options.ChromeExtensions = $extensions }
         $result = & $provisioner @options
         if (@($result.Results | Where-Object Error).Count) { throw 'Houve falha em um instalador. Consulte install-results.json e entre novamente para retomar.' }
         if (@($result.Results | Where-Object Reboot).Count) { throw 'Reinicie o Windows e entre novamente para concluir o perfil Estoque.' }

@@ -37,36 +37,6 @@ try {
     $null = New-StockWallpaper $fixture.FullName (Join-Path $branding 'wallpaper.png') $null
     if (!(Test-Path -LiteralPath $approved)) { throw 'Approved wallpaper missing.' }
 } finally { if (Test-Path -LiteralPath $pictureKey) { Remove-Item -LiteralPath $pictureKey -Recurse -Force } }
-$chromeFixture = New-Item -ItemType Directory -Path (Join-Path $fixture.FullName 'chrome')
-$initialPath = Join-Path $chromeFixture.FullName 'initial_preferences'
-[IO.File]::WriteAllText($initialPath, '{"unrelated":{"keep":true},"session":{"other":31}}')
-Set-ChromeInitialPreferences $fixture.FullName $chromeFixture.FullName
-Set-ChromeInitialPreferences $fixture.FullName $chromeFixture.FullName
-$initial = Get-Content -LiteralPath $initialPath -Raw -Encoding UTF8 | ConvertFrom-Json
-if (!$initial.unrelated.keep -or $initial.session.other -ne 31 -or $initial.session.restore_on_startup -ne 4 -or $initial.session.startup_urls.Count -ne 2 -or !$initial.bookmark_bar.show_on_all_tabs -or !(Test-Path -LiteralPath $initial.distribution.import_bookmarks_from_file)) { throw 'Chrome initial preferences did not preserve unrelated values or set defaults.' }
-$policy = "HKCU:\Software\MasterDeploy.Tests\$([Guid]::NewGuid().ToString('N'))"
-$extensionsPath = Join-Path $fixture.FullName 'extensions.json'
-$id = 'abcdefghijklmnopabcdefghijklmnop'
-$other = 'pppppppppppppppppppppppppppppppp'
-try {
-    ConvertTo-Json -InputObject @(@{ id = $id }) | Set-Content -LiteralPath $extensionsPath -Encoding UTF8
-    $ids = @(Get-StockChromeExtensions $extensionsPath)
-    Set-RegistryValue "$policy\ExtensionInstallForcelist" '1' String $other
-    Set-ChromeStockPolicy $policy $ids
-    Set-ChromeStockPolicy $policy $ids
-    $values = Get-ItemProperty -LiteralPath $policy
-    $bookmarks = $values.ManagedBookmarks | ConvertFrom-Json
-    if ($bookmarks.Count -ne 8 -or $bookmarks[0].toplevel_name -ne 'Master Health' -or $bookmarks[1].name -ne 'Suporte Master' -or $bookmarks[7].name -ne 'Nexcore' -or $values.BookmarkBarEnabled -ne 1 -or $values.RestoreOnStartup -ne 4) { throw 'Chrome bookmark or startup policy differs.' }
-    $startup = Get-ItemProperty -LiteralPath "$policy\RestoreOnStartupURLs"
-    if ($startup.'1' -ne 'https://app.clinicanasnuvens.com.br/' -or $startup.'2' -ne 'https://admin.wetalkie.net/login.jsf') { throw 'Startup URLs differ.' }
-    $forced = Get-Item -LiteralPath "$policy\ExtensionInstallForcelist"
-    if ($forced.GetValueNames().Count -ne 2 -or $forced.GetValue('1') -ne $other -or $forced.GetValue('2') -ne "$id;https://clients2.google.com/service/update2/crx") { throw 'Extension policy did not preserve existing entries or was duplicated.' }
-    ConvertTo-Json -InputObject @(@{ id = 'not-an-id' }) | Set-Content -LiteralPath $extensionsPath -Encoding UTF8
-    $rejected = $false
-    try { $null = @(Get-StockChromeExtensions $extensionsPath) } catch { $rejected = $true }
-    if (!$rejected) { throw 'Invalid Chrome extension ID accepted.' }
-} finally { if (Test-Path -LiteralPath $policy) { Remove-Item -LiteralPath $policy -Recurse -Force } }
-
 Add-Type -AssemblyName System.Drawing
 $logoFixture = Join-Path $fixture.FullName 'logo.png'
 $logoBitmap = [Drawing.Bitmap]::new(100,50)
@@ -105,25 +75,17 @@ try { $null = Get-StockInstallPlan $manifest @('Chrome') }
 catch { $rejected = $_.Exception.Message -like 'Arquivo ou SHA-256 invalido*' }
 if (!$rejected) { throw 'The out-of-catalog path was accepted.' }
 
-$office = Join-Path $fixture.FullName 'office.exe'
-$xml = Join-Path $fixture.FullName 'office-config.xml'
-[IO.File]::WriteAllText($office, 'Office fixture, never executed')
-[IO.File]::WriteAllText($xml, '<Configuration />')
-@{
-    id = 'Office'
-    file = 'office.exe'
-    sha256 = (Get-FileHash -LiteralPath $office).Hash
-    configuration = 'office-config.xml'
-    configurationSha256 = (Get-FileHash -LiteralPath $xml).Hash
-} | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding UTF8
-$plan = @(Get-StockInstallPlan $manifest @('Office'))
-if ($plan.Count -ne 1 -or $plan[0].Arguments -ne "/configure `"$xml`"") { throw 'The sealed Office configuration was not planned.' }
-[IO.File]::WriteAllText($xml, '<Changed />')
+# A legacy mixed catalog must retain Chrome and ignore Office without opening its files.
+$record.file = 'chrome.msi'
+[IO.File]::WriteAllText($package, 'MSI fixture, never executed')
+$record.sha256 = (Get-FileHash -LiteralPath $package).Hash
+ConvertTo-Json -InputObject @($record, @{ id = 'Office'; file = 'missing-office.exe' }) | Set-Content -LiteralPath $manifest -Encoding UTF8
+$plan = @(Get-StockInstallPlan $manifest @('Chrome', 'Office'))
+if ($plan.Count -ne 1 -or $plan[0].Id -ne 'Chrome') { throw 'Office was not excluded from the old mixed catalog.' }
 $rejected = $false
-try { $null = Get-StockInstallPlan $manifest @('Office') }
-catch { $rejected = $_.Exception.Message -like 'Hash divergente para o XML*' }
-if (!$rejected) { throw 'The changed Office configuration was accepted.' }
-
+try { Install-StockProduct ([pscustomobject]@{ Id = 'Office'; Path = 'missing-office.exe' }) }
+catch { $rejected = $_.Exception.Message -like '*Master Setup*' }
+if (!$rejected) { throw 'Office installer was accepted.' }
 $micro = Join-Path $fixture.FullName 'microsip.exe'
 [IO.File]::WriteAllText($micro, 'MicroSIP fixture, never executed')
 @{ id = 'MicroSIP'; file = 'microsip.exe'; sha256 = (Get-FileHash -LiteralPath $micro).Hash; arguments = '/S' } |
@@ -146,7 +108,7 @@ try { & (Join-Path $PSScriptRoot '../scripts/Invoke-MasterHealthStock.ps1') -Rep
 catch { $rejected = $_.Exception.Message -like 'A reparacao*' }
 if (!$rejected) { throw 'Repair must reject installer manifests.' }
 
-'Hosts, partial catalog, atomic replacement, digest, path, Office XML and destination fixtures passed.'
+'Hosts, partial catalog, atomic replacement, digest, path, Office exclusion and destination fixtures passed.'
 
 & {
     function Get-ItemProperty { [pscustomobject]@{ SetupSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } }

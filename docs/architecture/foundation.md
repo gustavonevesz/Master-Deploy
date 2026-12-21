@@ -13,6 +13,16 @@
 
 As referências a dispositivos e caminhos reais nos relatórios de bancada são evidências de ensaio. O aplicativo distribuído resolve seus caminhos e dispositivos em execução. A homologação atual prioriza a implantação física UEFI Estoque; as lacunas de portabilidade permanecem no roadmap.
 
+## Divisão de responsabilidades aprovada em 21/12/2026
+
+| Aplicativo | Responsabilidade |
+| --- | --- |
+| Master Deploy | Implantação Legacy/UEFI com motor aprovado, preparação inicial offline do Windows, instalação local dos aplicativos básicos incluindo Chrome, hosts, usuários Admin/Master, papel de parede e fotos de conta. Reparo independente da identidade visual e preservação dos dados existentes. |
+| Master Setup | Novo aplicativo independente para finalização do Help Desk após conexão à rede. Gerencia favoritos, abas iniciais, atualizações do Chrome e instalação do Microsoft Office mediante licença autorizada. Outros parâmetros individuais do computador serão definidos em seu próprio projeto. |
+| Sentinela | Agente de inventário, monitoramento e gestão operacional em projeto independente, conforme seus contratos próprios. |
+
+A empresa não utiliza extensões corporativas do Chrome. O Master Deploy não configura favoritos, abas nem extensões, não gerencia atualizações do navegador e não instala Office. Os instaladores básicos são disponibilizados offline. Os pacotes e imagens existentes permanecem selados com seus hashes históricos; o novo perfil será utilizado pelo fluxo normal quando uma implantação futura for solicitada. Nenhuma reconstrução de imagem é necessária para registrar esta decisão.
+
 A escolha inicial é C# com .NET 10 LTS, WPF/MVVM, injeção por construtor e SQLite. A composição acontece em `App.OnStartup`. As camadas de domínio e aplicação podem ser compiladas sem WPF ou referências a APIs do Windows. O produto inicial é x64. Windows 10 e Windows 11 como imagens de destino serão validados separadamente. [Plataformas .NET no Windows](https://learn.microsoft.com/dotnet/core/install/windows)
 
 ```mermaid

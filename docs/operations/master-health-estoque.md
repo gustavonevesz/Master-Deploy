@@ -1,4 +1,4 @@
-﻿# Master Health Estoque
+# Master Health Estoque
 
 O perfil usa Windows 10 x64 generalizado. A configuração de patrimônio, endereço IP, e-mail, Nextcloud e MicroSIP é individual e ocorre depois que o SSD é instalado no computador de destino. Use os instaladores oficiais aprovados pela TI para Windows 10 x64 e as licenças autorizadas. Ativação, acesso remoto não supervisionado e Sentinela ficam fora desta etapa.
 
@@ -7,8 +7,12 @@ O perfil usa Windows 10 x64 generalizado. A configuração de patrimônio, ender
 - Criar a conta local `Admin` no grupo Administradores e a conta `Master` no grupo Usuários. O técnico define senhas individuais no destino. O pacote e os registros não armazenam senhas.
 - Adicionar `10.0.0.97 masterhealth.cloudnexcore.com.br` ao arquivo hosts do Windows de destino. Preservar entradas e aliases de outros nomes e manter exatamente um mapeamento para o nome do Nexcore.
 - Instalar Google Chrome e configurar as associações HTTP, HTTPS, HTML e HTM para os novos perfis. Em perfis que já escolheram navegador, usar a tela de aplicativos padrão do Windows para confirmação do usuário.
-- Manter a barra de favoritos do Chrome visível. Aplicar os favoritos na ordem da tabela e iniciar com Clínica nas Nuvens e WeTalkie.
-- Usar a identidade visual verde naval. Aplicar o papel de parede definitivo quando disponibilizado, com restrição de troca somente na conta Master. Até lá, usar fundo sólido provisório e preservar a liberdade do Admin.
+- Instalar o Chrome offline, sem configurar favoritos, abas iniciais, extensões ou atualizações gerenciadas. A finalização depois da conexão à internet será responsabilidade do aplicativo independente Master Setup. A empresa não usa extensões corporativas.
+- Usar o papel de parede aprovado com degradê verde e frase dourada “Nascidos para brilhar”, com restrição de troca somente na conta Master. Aplicar a foto de usuário verde em Master e a preta em Admin.
+
+## Requisitos transferidos ao Master Setup
+
+A lista abaixo é preservada como especificação para o projeto independente. As abas iniciais previstas são Clínica nas Nuvens e WeTalkie. O Master Deploy não aplica esta lista.
 
 | Ordem | Favorito | URL |
 | --- | --- | --- |
@@ -22,9 +26,9 @@ O perfil usa Windows 10 x64 generalizado. A configuração de patrimônio, ender
 
 ## Aplicativos
 
-Google Chrome, Nextcloud Desktop, Mozilla Thunderbird, WinRAR, MicroSIP, AnyDesk, TeamViewer, Flameshot, Audacity, LibreOffice e Mozilla Firefox fazem parte do perfil. O Microsoft Office é um módulo opcional até a TI definir a edição e o pacote autorizado. O papel de parede definitivo também pode ser fornecido depois. Esses dois itens têm estado próprio no relatório.
+Google Chrome, Nextcloud Desktop, Mozilla Thunderbird, WinRAR, MicroSIP, AnyDesk, TeamViewer, Flameshot, Audacity, LibreOffice e Mozilla Firefox fazem parte do perfil. O Microsoft Office será instalado pelo Master Setup na fase de finalização conectada, mediante licença autorizada. Catálogos antigos com Office são aceitos para os demais produtos, ignorando a entrada Office.
 
-Para os MSI aprovados, a referência é instalação sem reinício automático. A TI valida os parâmetros e o hash para cada versão de instalador EXE. O Office Deployment Tool recebe o XML aprovado pela TI. Para AnyDesk e TeamViewer, instalar somente o cliente aprovado e deixar configuração de acesso para atendimento supervisionado. [Opções padrão do Windows Installer](https://learn.microsoft.com/en-us/windows/desktop/msi/standard-installer-command-line-options) · [Office Deployment Tool](https://learn.microsoft.com/en-us/deployoffice/overview-office-deployment-tool) · [Instalação do Chrome Enterprise](https://support.google.com/chrome/a/answer/7650247) · [AnyDesk CLI](https://support.anydesk.com/command-line-interface-for-windows) · [Instalação empresarial do TeamViewer](https://www.teamviewer.com/en-us/global/support/knowledge-base/teamviewer-remote/deployment/mass-deployment-user-guide/deploy-teamviewer-host-or-full-client-9-10/)
+Para os MSI aprovados, a referência é instalação sem reinício automático. A TI valida os parâmetros e o hash para cada versão de instalador EXE. Para AnyDesk e TeamViewer, instalar somente o cliente aprovado e deixar configuração de acesso para atendimento supervisionado. [Opções padrão do Windows Installer](https://learn.microsoft.com/en-us/windows/desktop/msi/standard-installer-command-line-options) · [Instalação do Chrome Enterprise](https://support.google.com/chrome/a/answer/7650247) · [AnyDesk CLI](https://support.anydesk.com/command-line-interface-for-windows) · [Instalação empresarial do TeamViewer](https://www.teamviewer.com/en-us/global/support/knowledge-base/teamviewer-remote/deployment/mass-deployment-user-guide/deploy-teamviewer-host-or-full-client-9-10/)
 
 ## Provisionamento no Windows de destino
 
@@ -40,11 +44,10 @@ O catálogo JSON da TI e os instaladores precisam estar no mesmo diretório conf
 
 | Campo | Conteúdo |
 | --- | --- |
-| `id` | `Chrome`, `Nextcloud`, `Thunderbird`, `Office`, `WinRAR`, `MicroSIP`, `AnyDesk`, `TeamViewer`, `Flameshot`, `Audacity`, `LibreOffice` ou `Firefox` |
+| `id` | `Chrome`, `Nextcloud`, `Thunderbird`, `WinRAR`, `MicroSIP`, `AnyDesk`, `TeamViewer`, `Flameshot`, `Audacity`, `LibreOffice` ou `Firefox` |
 | `file` | Nome do MSI ou EXE oficial, sem componentes de diretório |
 | `sha256` | SHA-256 aprovado do instalador |
 | `arguments` | Parâmetros silenciosos para o EXE, verificados para a versão exata. Os MSI usam `/qn /norestart` |
-| `configuration` e `configurationSha256` | Nome e SHA-256 do XML da TI, exigidos somente na integração opcional do Office Deployment Tool |
 
 Exemplos para diagnóstico pela TI no destino:
 
@@ -71,7 +74,7 @@ Em `artifacts/uefi-qualification/stock-lab/screen-091200.png`, a releitura confi
 
 Os testes em Windows PowerShell 5.1 também exercitam a preservação do hosts, a execução com catálogo parcial ou vazio, a rejeição de caminho e hash divergentes, o XML opcional do Office e a rejeição de um nome de destino diferente.
 
-A homologação dos clientes comerciais depende dos pacotes e licenças aprovados para WinRAR, AnyDesk e TeamViewer. O Office e o arquivo de papel de parede definitivo permanecem opcionais.
+A homologação dos clientes comerciais depende dos pacotes e licenças aprovados para WinRAR, AnyDesk e TeamViewer. Naquela versão o Office e o papel de parede definitivo ainda estavam pendentes.
 
 ## Integração ao Criar SSD
 
@@ -97,29 +100,25 @@ O primeiro login de Master instalou automaticamente o MicroSIP 3.23.11, registro
 
 Em 21/12/2026, o operador confirmou o boot UEFI/GPT do KingFast de 120 GB em outro computador, reconhecimento de hardware, instalação automática dos aplicativos previstos salvo Office, contas Admin e Master, fundo verde naval e entrada CloudNexcore. O relato não individualiza os instaladores comerciais anteriormente pendentes. A indisponibilidade externa do Nexcore também afetava outras estações e o hosts estava correto. O reparo 0.1.19 conserva esse arquivo.
 
-A evidência virtual do Chrome verificou valores persistidos no Registro. Faltava confirmar o resultado no navegador em hardware real. A correção grava as políticas da máquina e do SID de Master, incluindo perfil carregado, nomeia a pasta gerenciada Master Health e mantém as sete entradas e duas abas em ordem. O Chrome recebe também `initial_preferences` e um arquivo HTML de favoritos para novos perfis, inclusive em estações sem domínio. O navegador pode limitar políticas de inicialização sensíveis em ambientes sem gerenciamento e as preferências iniciais só alcançam novos perfis. O aceite deve conferir `chrome://policy` e a interface da conta Master. [Favoritos gerenciados](https://chromeenterprise.google/policies/managed-bookmarks/) · [Configuração pelo Registro](https://support.google.com/chrome/a/answer/9131254) · [Preferências iniciais](https://support.google.com/chrome/a/answer/187948) · [Importação de favoritos em primeiro uso](https://chromium.googlesource.com/playground/chromium-org-site/+/master/administrators/configuring-other-preferences.md)
-
-Quando a TI confirmar as extensões, forneça `chrome-extensions.json` com uma lista de objetos `{ "id": "ID OFICIAL DE 32 LETRAS" }` (substitua o exemplo pelo identificador real da Chrome Web Store). A lista é validada e acrescentada à política existente com a URL de atualização da loja. Não são incluídos IDs presumidos. O pacote da logo aceita `logo.png` oficial com transparência e compõe um BMP 3840×2160, mantendo RGB 12,55,59 e a marca centralizada proporcionalmente. A política de ajuste preserva a proporção e a restrição continua no SID Master. Use `-StockLogo` e `-StockExtensions` na publicação quando os arquivos aprovados estiverem disponíveis. [Política de extensões](https://chromeenterprise.google/policies/extension-install-forcelist/) · [Política de papel de parede](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-desktop#wallpaper)
+A revisão inicial da 0.1.19 chegou a implementar políticas e preferências iniciais do Chrome, testadas em fixtures. Essas funções foram retiradas após a decisão de separar o Master Setup. A instalação básica do Chrome e as associações padrão aprovadas continuam no Master Deploy. O Office e a finalização do navegador ficam para o projeto independente, após a conexão à rede.
 
 ### Corrigir um computador já implantado
 
-1. Encerre o Chrome e a sessão Master, entre em Admin e transfira o pacote de reparo 0.1.19 para uma pasta local do computador de destino. Se fornecidos, coloque `logo.png` e `chrome-extensions.json` ao lado do script.
+1. Encerre o Chrome e a sessão Master, entre em Admin e transfira o pacote de reparo 0.1.19 para uma pasta local do computador de destino. O pacote atualizado já contém o papel de parede e as fotos das contas.
 2. Abra o Windows PowerShell x64 como administrador na pasta extraída e execute:
 
 ```powershell
 .\Invoke-MasterHealthStock.ps1 -RepairConfiguration -TargetComputer $env:COMPUTERNAME -Apply -Confirm
 ```
 
-3. Entre novamente em Master. Em `chrome://policy`, recarregue as políticas e confira `ManagedBookmarks`, `BookmarkBarEnabled`, `RestoreOnStartup`, `RestoreOnStartupURLs` e `ExtensionInstallForcelist` quando configurada. Abra uma nova sessão do Chrome e valide a pasta Master Health e as duas abas. Se o navegador rejeitar políticas de inicialização por gerenciamento, configure as duas URLs em `chrome://settings/onStartup`. Se o usuário já tinha perfil e precisar importar os links individuais, use o HTML `MasterHealth-Favoritos.html` em Program Files\Master Health Estoque no gerenciador de favoritos, somente quando os links ainda estiverem ausentes. Confirme em `chrome://extensions` as extensões oficiais e o fundo da área de trabalho. Em caso de divergência, exporte as políticas efetivas pela página `chrome://policy`.
+3. Entre novamente nas contas Master e Admin. Confira o papel de parede e as fotos de usuário respectivas.
 
-O modo de reparo aplica configurações idempotentes, preserva os aplicativos e contas existentes, não reaplica o provisionamento inicial, não chama DISM e não toca no hosts. Ele mantém os favoritos pessoais usando políticas e importação oficial quando necessária. O pacote de reparo não inclui Office ou extensões sem aprovação.
+O reparo reaplica a identidade visual de forma idempotente, preserva aplicativos, contas, dados, hosts e configurações do Chrome. Não executa instaladores ou DISM. Políticas já aplicadas por versões anteriores ficam preservadas até a finalização pelo Master Setup.
 
-Validação de desenvolvimento da 0.1.19: fixtures PowerShell 5.1 passaram com favoritos ordenados, barra, URLs de inicialização, mesclagem de extensões sem duplicação, rejeição de ID inválido, preferências iniciais preservando valores alheios, composição proporcional de imagem sintética e reparo sem catálogo de instaladores. O StorageLab compilou sem avisos e três testes direcionados do cache e selo Estoque passaram. Nenhum SSD foi regravado. A confirmação efetiva do Chrome na conta Master do computador físico é o próximo aceite.
+As fixtures PowerShell 5.1 verificam a preservação do hosts, os catálogos parciais, rejeição de caminhos e hashes inválidos, exclusão do Office nos catálogos legados, fotos distintas, reaplicação do papel de parede e reparo sem instaladores.
 
 Identidade visual aprovada pelo operador: `assets/stock/wallpaper.png` contém a marca branca, degradê verde e a legenda dourada “Nascidos para brilhar” próxima à base. A publicação Estoque inclui essa imagem por padrão, com ajuste proporcional e bloqueio somente para Master. Os arquivos quadrados `account-master.png` (verde) e `account-admin.png` (preto) são convertidos para os tamanhos de foto de conta Windows e registrados por SID local, tanto na preparação inicial quanto no reparo. As fixtures confirmaram as duas imagens distintas e a reaplicação. A exibição efetiva na tela de entrada física deve ser conferida após sair e entrar nas contas.
 
-### Office
+### Finalização pelo Master Setup
 
-O pipeline existente aceita o `setup.exe` oficial do Office Deployment Tool, XML corporativo e SHA-256 de ambos. A 0.1.19 reforça a assinatura Microsoft antes da execução e na publicação. Para concluir, a TI deve informar edição/ano ou plano Microsoft 365, produto/canal, arquitetura (compatível com os componentes Office existentes), idioma, método de ativação licenciado e disponibilizar o ODT e XML aprovados. Licenças e chaves permanecem fora do repositório e da imagem. Microsoft 365 Apps no Windows 10 recebe atualizações de segurança até outubro de 2028, com limitações de suporte. Office LTSC 2024 tem suporte oficial no Windows 10 LTSC 2019/2021, e a compatibilidade de Windows 10 Pro precisa ser determinada para a edição licenciada. [Office Deployment Tool](https://learn.microsoft.com/en-us/deployoffice/overview-office-deployment-tool) · [Microsoft 365 no Windows 10](https://learn.microsoft.com/en-us/microsoft-365-apps/end-of-support/windows-10-support) · [Office LTSC 2024](https://learn.microsoft.com/en-us/office/ltsc/2024/overview)
-
-O fluxo automático completo foi observado na imagem de laboratório já preparada. A correção posterior da elevação duplicada foi validada por fixture direcionada e conferência do pacote final. A próxima rodada consiste na homologação física da candidata autorizada, preservando a operação 0.1.16.
+A configuração inicial do Help Desk ocorre sem internet. Depois da conexão, o Master Setup cuidará de favoritos, abas iniciais, atualizações do Chrome e Office licenciado. Não há desenvolvimento desse aplicativo neste repositório. A máquina física já homologada e os artefatos selados permanecem preservados.

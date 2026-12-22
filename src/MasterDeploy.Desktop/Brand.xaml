@@ -1,55 +1,14 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <RectangleGeometry x:Key="SsdOutline" Rect="4,2,40,40" RadiusX="6" RadiusY="6" />
   <DrawingImage x:Key="MasterDeployMark">
     <DrawingImage.Drawing>
       <DrawingGroup>
-        <GeometryDrawing Brush="#103F86" Geometry="M 9,39 H 27 V 44 Q 27,47 24,47 H 12 Q 9,47 9,44 Z M 30,39 H 39 V 44 Q 39,47 36,47 H 33 Q 30,47 30,44 Z" />
-        <GeometryDrawing Brush="#5DDFC9" Geometry="M 12,41 H 14 V 45 H 12 Z M 17,41 H 19 V 45 H 17 Z M 22,41 H 24 V 45 H 22 Z M 33,41 H 36 V 45 H 33 Z" />
-        <DrawingGroup ClipGeometry="{StaticResource SsdOutline}">
-          <GeometryDrawing Geometry="{StaticResource SsdOutline}">
-            <GeometryDrawing.Brush>
-              <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
-                <GradientStop Color="#153AB8" Offset="0" />
-                <GradientStop Color="#176ADC" Offset="0.55" />
-                <GradientStop Color="#29AFE5" Offset="1" />
-              </LinearGradientBrush>
-            </GeometryDrawing.Brush>
-          </GeometryDrawing>
-          <GeometryDrawing Geometry="M 0,27 C 10,13 20,10 31,12 C 37,13 42,16 46,12 V 0 H 0 Z">
-            <GeometryDrawing.Brush>
-              <LinearGradientBrush StartPoint="0,1" EndPoint="1,0">
-                <GradientStop Color="#1D59E2" Offset="0" />
-                <GradientStop Color="#299AF1" Offset="0.58" />
-                <GradientStop Color="#75EEB3" Offset="1" />
-              </LinearGradientBrush>
-            </GeometryDrawing.Brush>
-          </GeometryDrawing>
-          <GeometryDrawing Geometry="M 1,39 C 12,33 19,31 27,32 C 36,33 42,27 48,19 V 45 H 0 Z">
-            <GeometryDrawing.Brush>
-              <LinearGradientBrush StartPoint="0,0.9" EndPoint="1,0.1">
-                <GradientStop Color="#1046B7" Offset="0" />
-                <GradientStop Color="#008FC5" Offset="0.5" />
-                <GradientStop Color="#63E6B6" Offset="1" />
-              </LinearGradientBrush>
-            </GeometryDrawing.Brush>
-          </GeometryDrawing>
-          <GeometryDrawing Geometry="{StaticResource SsdOutline}">
-            <GeometryDrawing.Pen>
-              <Pen Brush="#5089EBF1" Thickness="1.6" />
-            </GeometryDrawing.Pen>
-          </GeometryDrawing>
-        </DrawingGroup>
-        <GeometryDrawing Brush="#BFD0FAF7">
+        <GeometryDrawing Brush="#20A744">
           <GeometryDrawing.Geometry>
-            <GeometryGroup>
-              <EllipseGeometry Center="9.5,7.5" RadiusX="1.3" RadiusY="1.3" />
-              <EllipseGeometry Center="38.5,7.5" RadiusX="1.3" RadiusY="1.3" />
-            </GeometryGroup>
+            <RectangleGeometry Rect="0,0,48,48" RadiusX="7" RadiusY="7" />
           </GeometryDrawing.Geometry>
         </GeometryDrawing>
-        <GeometryDrawing Brush="White"
-                         Geometry="M 12.5,15 H 27 V 19 H 22 V 30 H 17.5 V 19 H 12.5 Z M 30.5,15 H 35 V 30 H 30.5 Z" />
+        <GeometryDrawing Brush="White" Geometry="M 11,6 H 19 V 20 H 29 V 6 H 37 V 42 H 29 V 28 H 19 V 42 H 11 Z" />
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>

@@ -147,6 +147,11 @@ public sealed class ReadOnlyTests
                 Assert.IsType<Button>(window.FindName("ExportReportButton"));
                 Assert.False(Assert.IsType<Expander>(window.FindName("ReportDetails")).IsExpanded);
                 Assert.False(viewModel.Run.CanExecute(null));
+                Assert.False(viewModel.CreatePhysical.CanExecute(null));
+                var versionLabel = Assert.IsType<TextBlock>(window.FindName("InstalledVersionLabel"));
+                Assert.Equal(nameof(DashboardViewModel.InstalledVersion), versionLabel.GetBindingExpression(TextBlock.TextProperty)?.ParentBinding.Path.Path);
+                Assert.Equal($"v{viewModel.BuildInformation.Split('+')[0]}", viewModel.InstalledVersion);
+                Assert.Contains("Master Health Estoque", Assert.IsType<TextBlock>(window.FindName("SupportedProfilesLabel")).Text);
                 window.Close();
             }
             catch (Exception error) { failure = ExceptionDispatchInfo.Capture(error); }

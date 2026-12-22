@@ -81,6 +81,10 @@ public sealed class DashboardViewModel : INotifyPropertyChanged
         new("Windows 11 Pro x64 (simulado)", 11, "Pro", "x64", 25 * GiB, 6 * GiB, 5 * GiB, 2),
         new("Windows 10 Pro x64 (simulado)", 10, "Pro", "x64", 20 * GiB, 4 * GiB, 3 * GiB, 2)
     ];
+    public string BuildInformation => typeof(DashboardViewModel).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().Single().InformationalVersion;
+    public string InstalledVersion => $"v{BuildInformation.Split('+')[0]}";
     public string[] Modes { get; } = ["Instalação direta", "Mídia instaladora"];
     public string[] Firmwares { get; } = ["UEFI", "Legacy"];
     public string[] DeploymentProfiles { get; } = ["Windows básico", "Master Health Estoque"];

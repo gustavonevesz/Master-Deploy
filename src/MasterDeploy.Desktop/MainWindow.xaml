@@ -73,7 +73,10 @@
         </Grid.ColumnDefinitions>
         <Image Width="48" Height="48" Margin="0,0,14,0" Source="{StaticResource MasterDeployMark}" />
         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-          <TextBlock Text="Master Deploy" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Master Deploy" FontSize="27" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            <TextBlock x:Name="InstalledVersionLabel" Text="{Binding InstalledVersion}" ToolTip="{Binding BuildInformation}" FontSize="12" VerticalAlignment="Center" Margin="10,4,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+          </StackPanel>
           <TextBlock Text="Preparação e diagnóstico de armazenamento" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </StackPanel>
         <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="20,0,0,0">
@@ -150,7 +153,7 @@
             <Label Content="Perfil" Target="{Binding ElementName=DeploymentProfilePicker}" Padding="0,8,0,6" FontWeight="SemiBold" />
             <ComboBox x:Name="DeploymentProfilePicker" ItemsSource="{Binding DeploymentProfiles}"
                       SelectedItem="{Binding DeploymentProfile, Mode=TwoWay}" HorizontalAlignment="Left" />
-            <TextBlock Text="Windows 10 Pro x64 · Windows básico · Legacy/MBR ou UEFI/GPT."
+            <TextBlock x:Name="SupportedProfilesLabel" Text="Windows 10 Pro x64 · Legacy/MBR ou UEFI/GPT · Windows básico ou Master Health Estoque."
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" />
           </StackPanel>
         </Border>

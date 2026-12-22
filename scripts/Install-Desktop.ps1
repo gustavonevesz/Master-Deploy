@@ -1,4 +1,4 @@
-﻿param([string]$Publication = $PSScriptRoot)
+﻿param([string]$Publication = $PSScriptRoot, [switch]$ReplaceExisting)
 $ErrorActionPreference = 'Stop'
 if (![Environment]::Is64BitOperatingSystem -or ![Environment]::Is64BitProcess -or [Environment]::OSVersion.Version.Build -lt 19041) {
     throw 'Use Windows 10 (2004 ou posterior) ou Windows 11 x64 e PowerShell de 64 bits.'
@@ -10,7 +10,7 @@ $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
 
 # Elevate a snapshot of the installer and the expected checksum. The elevated process copies data only.
 $installer = {
-    param([string]$Source, [string]$ManifestHash)
+    param([string]$Source, [string]$ManifestHash, [bool]$Replace)
     $ErrorActionPreference = 'Stop'
     [Environment]::SetEnvironmentVariable('PSModulePath',[IO.Path]::Combine($PSHOME,'Modules'),'Process')
 
@@ -62,7 +62,13 @@ $installer = {
     if (!(Test-Path -LiteralPath $root)) { [IO.Directory]::CreateDirectory($root,$acl) | Out-Null }
     Require-ProtectedRoot $root $acl
     $target = Join-Path $root $manifest.Version
-    if (Test-Path -LiteralPath $target) { throw 'A versão já existe na instalação protegida. Publique uma nova versão.' }
+    if (Test-Path -LiteralPath $target) {
+        if (!$Replace) { throw 'A versão já existe na instalação protegida. Use ReplaceExisting para atualizar uma revisão da mesma versão.' }
+        Require-ProtectedRoot $target $acl
+        if (Get-Process MasterDeploy.Desktop,MasterDeploy.Executor -ErrorAction SilentlyContinue) {
+            throw 'Encerre o Master Deploy antes de atualizar a revisão.'
+        }
+    }
     $staging = Join-Path $root ".stage-$([Guid]::NewGuid().ToString('N'))"
     [IO.Directory]::CreateDirectory($staging,$acl) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $staging 'Executor'),$acl) | Out-Null
@@ -116,13 +122,24 @@ $installer = {
     $manifestAcl = Get-Acl -LiteralPath $installedManifest
     $manifestAcl.SetOwner([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))
     Set-Acl -LiteralPath $installedManifest -AclObject $manifestAcl
-    [IO.Directory]::Move($staging,$target)
+    if (Test-Path -LiteralPath $target) {
+        if (!$Replace) { throw 'A versão foi instalada durante a cópia.' }
+        Require-ProtectedRoot $target $acl
+        if (Get-Process MasterDeploy.Desktop,MasterDeploy.Executor -ErrorAction SilentlyContinue) { throw 'Encerre o Master Deploy antes de trocar a revisão.' }
+        $backup = Join-Path $root ".rollback-$($manifest.Version)-$([Guid]::NewGuid().ToString('N'))"
+        [IO.Directory]::Move($target,$backup)
+        try { [IO.Directory]::Move($staging,$target) }
+        catch { [IO.Directory]::Move($backup,$target); throw }
+    } else {
+        [IO.Directory]::Move($staging,$target)
+    }
 }
 
 $quote = { param([string]$value) "'" + $value.Replace("'","''") + "'" }
 $source = & $quote $sourcePath
 $expected = & $quote $manifestHash
-$payload = "try { & { $($installer.ToString()) } $source $expected; exit 0 } catch { exit 1 }"
+$replace = if ($ReplaceExisting) { '$true' } else { '$false' }
+$payload = "try { & { $($installer.ToString()) } $source $expected $replace; exit 0 } catch { exit 1 }"
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
 $systemPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
 $arguments = @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$encoded)

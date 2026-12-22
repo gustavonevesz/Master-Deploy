@@ -3,7 +3,13 @@
   <DrawingImage x:Key="MasterDeployMark">
     <DrawingImage.Drawing>
       <DrawingGroup>
-        <GeometryDrawing Brush="#20A744">
+        <GeometryDrawing>
+          <GeometryDrawing.Brush>
+            <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+              <GradientStop Color="#37B955" Offset="0" />
+              <GradientStop Color="#168A38" Offset="1" />
+            </LinearGradientBrush>
+          </GeometryDrawing.Brush>
           <GeometryDrawing.Geometry>
             <RectangleGeometry Rect="0,0,48,48" RadiusX="7" RadiusY="7" />
           </GeometryDrawing.Geometry>
